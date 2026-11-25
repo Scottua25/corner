@@ -74,59 +74,46 @@ Item {
       function backMenu() { if (!submenuStack.length) { resetMenu(); return } let stack = submenuStack.slice(); let opener = stack.pop(); submenuStack = stack; opener.destroy() }
       Component { id: submenuComponent; QsMenuOpener {} }
       QsMenuOpener { id: menuOpener; menu: scope.trayMenu }
+      Timer { id: hoverTransfer; interval: 180; onTriggered: if (!pillHover.hovered) scope.hover = false }
       PanelWindow {
-        id: pill
+        id: win
         screen: scope.modelData
-        visible: !scope.pinned && !root.barHidden
-        anchors { bottom: true; right: true }
+        anchors { top: true; bottom: true; left: true; right: true }
         exclusionMode: ExclusionMode.Ignore
-        implicitWidth: surface.width; implicitHeight: surface.height
         color: "transparent"
         WlrLayershell.namespace: "corner-bar"
         WlrLayershell.layer: WlrLayer.Top
+        WlrLayershell.keyboardFocus: scope.pinned ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+        mask: scope.pinned ? fullRegion : pillRegion
+        Region { id: fullRegion; width: win.width; height: win.height }
+        Region { id: pillRegion; item: surface }
+        MouseArea { anchors.fill: parent; enabled: scope.pinned; onClicked: { scope.pinned = false; scope.resetMenu() } }
         Rectangle {
           id: surface
-          width: scope.hover ? 288 : 112; height: 38
+          anchors.right: parent.right; anchors.bottom: parent.bottom
+          width: scope.pinned ? 340 : scope.hover ? 288 : 112
+          height: scope.pinned ? (scope.trayMenu ? 380 : 260) : 38
           topLeftRadius: Math.min(Commons.Style.cornerRadius, height / 2)
           topRightRadius: 0; bottomLeftRadius: 0; bottomRightRadius: 0
           color: root.bg; clip: true
           Behavior on width { NumberAnimation { duration: Commons.Style.duration(220); easing.type: Easing.OutCubic } }
+          Behavior on height { NumberAnimation { duration: Commons.Style.duration(220); easing.type: Easing.OutCubic } }
           IslandBorder { position: "bottom-right"; borderWidth: root.borderWidth; rounding: Commons.Style.cornerRadius; colors: root.borderColors; angle: root.borderAngle }
-          HoverHandler { id: hover; onHoveredChanged: scope.hover = hovered }
+          MouseArea { anchors.fill: parent; enabled: scope.pinned }
+          HoverHandler { id: pillHover; onHoveredChanged: { if (hovered) { hoverTransfer.stop(); scope.hover = true } else hoverTransfer.restart() } }
           Row {
             anchors.left: parent.left; anchors.leftMargin: 10; anchors.verticalCenter: parent.verticalCenter
-            visible: surface.width > 260; spacing: 5
+            visible: opacity > 0; opacity: !scope.pinned ? Math.max(0, Math.min(1, (surface.width - 220) / 60)) : 0; enabled: !scope.pinned && opacity > 0.95; spacing: 5
             MiniButton { label: "󰀻"; tip: "Tray"; onClicked: { scope.pinned = true; scope.trayItem = null; root.readBrightness() } }
             MiniButton { label: "󰕾"; tip: "Volume"; onClicked: { scope.pinned = true; root.readBrightness() } }
             MiniButton { label: Networking.wifiEnabled ? "󰖩" : "󰖪"; tip: "Wi-Fi"; active: Networking.wifiEnabled; enabled: Networking.backend === NetworkBackendType.NetworkManager; onClicked: Networking.wifiEnabled = !Networking.wifiEnabled }
             MiniButton { label: "󰂯"; tip: "Bluetooth"; active: root.adapter && root.adapter.enabled; enabled: !!root.adapter; onClicked: Quickshell.execDetached(["omarchy-bluetooth-power", root.adapter && root.adapter.enabled ? "off" : "on"]) }
             MiniButton { label: "󰁹"; tip: "Battery"; onClicked: { scope.pinned = true; root.readBrightness() } }
           }
-          Text { anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter; text: Qt.formatTime(clock.date, "h:mm AP"); textFormat: Text.PlainText; color: root.ink; font.pixelSize: 14; font.family: Commons.Style.font.family }
-          MouseArea { anchors.right: parent.right; anchors.top: parent.top; anchors.bottom: parent.bottom; width: 108; onClicked: { scope.pinned = true; root.readBrightness() } }
-        }
-      }
-      PanelWindow {
-        id: overlay
-        screen: scope.modelData; visible: scope.pinned
-        anchors { top: true; bottom: true; left: true; right: true }
-        exclusionMode: ExclusionMode.Ignore; color: "transparent"
-        WlrLayershell.namespace: "corner-dashboard"; WlrLayershell.layer: WlrLayer.Overlay
-        WlrLayershell.keyboardFocus: scope.pinned ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
-        onVisibleChanged: if (visible) Qt.callLater(function() { keyFocus.forceActiveFocus() })
-        MouseArea { anchors.fill: parent; onClicked: { scope.pinned = false; scope.resetMenu() } }
-        Rectangle {
-          id: card
-          anchors.right: parent.right; anchors.bottom: parent.bottom
-          width: 340; height: scope.trayMenu ? 380 : 260
-          topLeftRadius: Math.min(Commons.Style.cornerRadius, height / 2)
-          topRightRadius: 0; bottomLeftRadius: 0; bottomRightRadius: 0
-          color: root.bg; clip: true
-          Behavior on height { NumberAnimation { duration: Commons.Style.duration(220); easing.type: Easing.OutCubic } }
-          IslandBorder { position: "bottom-right"; borderWidth: root.borderWidth; rounding: Commons.Style.cornerRadius; colors: root.borderColors; angle: root.borderAngle }
-          MouseArea { anchors.fill: parent }
           Column {
             anchors.fill: parent; anchors.margins: 12; spacing: 7
+            opacity: scope.pinned ? Math.max(0, Math.min(1, (surface.height - 120) / 100)) : 0
+            visible: opacity > 0; enabled: scope.pinned && opacity > 0.95
             Row {
               spacing: 4
               Repeater {
@@ -157,9 +144,11 @@ Item {
               delegate: Text { required property var modelData; width: ListView.view.width; height: 22; text: String(modelData.text || ""); textFormat: Text.PlainText; color: root.ink; font.pixelSize: 12; elide: Text.ElideRight; MouseArea { anchors.fill: parent; enabled: modelData.enabled && !modelData.isSeparator; onClicked: { if (modelData.hasChildren) scope.enterMenu(modelData); else { modelData.triggered(); scope.resetMenu(); scope.pinned = false } } } }
             }
           }
-          Text { anchors.right: parent.right; anchors.rightMargin: 14; anchors.bottom: parent.bottom; anchors.bottomMargin: 10; text: Qt.formatTime(clock.date, "h:mm AP"); textFormat: Text.PlainText; color: root.ink; font.pixelSize: 14; font.family: Commons.Style.font.family }
+          Text { anchors.right: parent.right; anchors.rightMargin: 14; anchors.bottom: parent.bottom; anchors.bottomMargin: (38 - height) / 2; text: Qt.formatTime(clock.date, "h:mm AP"); textFormat: Text.PlainText; color: root.ink; font.pixelSize: 14; font.family: Commons.Style.font.family }
+          MouseArea { anchors.right: parent.right; anchors.bottom: parent.bottom; width: 108; height: 38; enabled: !scope.pinned; onClicked: { scope.pinned = true; root.readBrightness(); Qt.callLater(function() { keyFocus.forceActiveFocus() }) } }
         }
         Item { id: keyFocus; focus: true; Keys.onEscapePressed: { if (scope.trayMenu) scope.backMenu(); else scope.pinned = false } }
+        Connections { target: scope; function onPinnedChanged() { if (scope.pinned) Qt.callLater(function() { keyFocus.forceActiveFocus() }) } }
       }
     }
   }
