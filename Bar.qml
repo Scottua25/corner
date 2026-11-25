@@ -92,6 +92,7 @@ Item {
       readonly property bool muteIndicator: !!root.sink && !!root.sink.audio && root.sink.audio.muted
       readonly property bool batteryIndicator: !!root.battery && root.battery.ready && root.battery.isLaptopBattery && (root.battery.state === UPowerDeviceState.Charging || (UPower.onBattery && root.battery.percentage <= 0.2))
       readonly property int indicatorCount: (awakeIndicator ? 1 : 0) + (dndIndicator ? 1 : 0) + (muteIndicator ? 1 : 0) + (batteryIndicator ? 1 : 0)
+      readonly property real idleHeight: Math.max(26, Math.ceil(heroClock.implicitHeight * (14 / 30)) + 8)
       readonly property real idleWidth: Math.ceil(heroClock.implicitWidth * (14 / 30)) + 24
       readonly property real toolHeight: view === "network" ? networkView.preferredContentHeight : view === "bluetooth" ? bluetoothView.preferredContentHeight : view === "power" ? powerView.preferredContentHeight : view === "weather" ? weatherView.preferredContentHeight : view === "calendar" ? calendarView.preferredContentHeight : audioView.preferredContentHeight
       property string view: "dashboard"
@@ -124,7 +125,7 @@ Item {
           id: surface
           anchors.right: parent.right; anchors.bottom: parent.bottom
           width: scope.pinned ? (scope.view !== "dashboard" ? Math.min(win.width, 480) : Math.min(win.width, 440)) : scope.hover ? 350 + (scope.muteIndicator ? 26 : 0) : scope.idleWidth + scope.indicatorCount * 26
-          height: scope.pinned ? (scope.view !== "dashboard" ? Math.min(win.height, Math.max(160, scope.toolHeight + 76)) : Math.min(win.height, dashboardContents.implicitHeight + 70)) : scope.hover ? 60 : 38
+          height: scope.pinned ? (scope.view !== "dashboard" ? Math.min(win.height, Math.max(160, scope.toolHeight + 76)) : Math.min(win.height, dashboardContents.implicitHeight + 70)) : scope.hover ? 60 : scope.idleHeight
           topLeftRadius: Math.min(Commons.Style.cornerRadius, height / 2)
           topRightRadius: 0; bottomLeftRadius: 0; bottomRightRadius: 0
           color: root.bg; clip: true
@@ -135,7 +136,7 @@ Item {
           HoverHandler { id: pillHover; onHoveredChanged: { if (hovered) { hoverTransfer.stop(); scope.hover = true } else hoverTransfer.restart() } }
           Row {
             anchors.right: parent.right; anchors.rightMargin: scope.idleWidth
-            anchors.bottom: parent.bottom; anchors.bottomMargin: 7
+            anchors.bottom: parent.bottom; anchors.bottomMargin: (scope.idleHeight - height) / 2
             spacing: 2
             opacity: scope.hover || scope.pinned ? 0 : 1
             visible: opacity > 0; enabled: !scope.hover && !scope.pinned
@@ -331,7 +332,7 @@ Item {
             readonly property real quickScale: 20 / 30
             readonly property real idleRight: 14
             readonly property real quickRight: 12 + quickActions.implicitWidth - quickActions.clockX - quickActions.clockW
-            readonly property real idleBottom: (38 - height * idleScale) / 2
+            readonly property real idleBottom: (scope.idleHeight - height * idleScale) / 2
             readonly property real quickBottom: 8 + (44 - height * quickScale) / 2
             readonly property real factor: idleScale + (quickScale - idleScale) * progress
             readonly property real rightOffset: idleRight + (quickRight - idleRight) * progress
@@ -351,7 +352,7 @@ Item {
             MouseArea { anchors.fill: parent; onClicked: scope.view = "calendar" }
             Accessible.role: Accessible.Button; Accessible.name: "Open calendar, " + text
           }
-          MouseArea { anchors.right: parent.right; anchors.bottom: parent.bottom; width: scope.idleWidth; height: 38; enabled: !scope.pinned; onClicked: { scope.pinned = true; root.readBrightness(); Qt.callLater(function() { keyFocus.forceActiveFocus() }) } }
+          MouseArea { anchors.right: parent.right; anchors.bottom: parent.bottom; width: scope.idleWidth; height: scope.idleHeight; enabled: !scope.pinned; onClicked: { scope.pinned = true; root.readBrightness(); Qt.callLater(function() { keyFocus.forceActiveFocus() }) } }
         }
         Item { id: keyFocus; focus: true; Keys.onEscapePressed: { if (scope.trayMenu) scope.backMenu(); else scope.closeAll() } }
         Connections { target: scope; function onPinnedChanged() { if (scope.pinned) { powerView.refresh(); Qt.callLater(function() { keyFocus.forceActiveFocus() }) } } }
