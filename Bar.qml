@@ -67,6 +67,10 @@ Item {
       required property var modelData
       property bool pinned: false
       property bool hover: false
+      readonly property bool awakeIndicator: !!root.idle && root.idle.stayAwake
+      readonly property bool dndIndicator: !!root.notifications && root.notifications.doNotDisturb
+      readonly property bool muteIndicator: !!root.sink && !!root.sink.audio && root.sink.audio.muted
+      readonly property int indicatorCount: (awakeIndicator ? 1 : 0) + (dndIndicator ? 1 : 0) + (muteIndicator ? 1 : 0)
       property string view: "dashboard"
       function closeAll() { pinned = false; view = "dashboard"; resetMenu() }
       Component.onCompleted: root.scopes = root.scopes.concat([scope])
@@ -96,7 +100,7 @@ Item {
         Rectangle {
           id: surface
           anchors.right: parent.right; anchors.bottom: parent.bottom
-          width: scope.pinned ? (scope.view === "network" ? 480 : 440) : scope.hover ? 350 : 112
+          width: scope.pinned ? (scope.view === "network" ? 480 : 440) : scope.hover ? 350 + (scope.muteIndicator ? 26 : 0) : 112 + scope.indicatorCount * 26
           height: scope.pinned ? (scope.view === "network" ? Math.min(win.height, 700) : scope.trayMenu ? 490 : 370) : scope.hover ? 60 : 38
           topLeftRadius: Math.min(Commons.Style.cornerRadius, height / 2)
           topRightRadius: 0; bottomLeftRadius: 0; bottomRightRadius: 0
@@ -106,6 +110,24 @@ Item {
           IslandBorder { position: "bottom-right"; borderWidth: root.borderWidth; rounding: Commons.Style.cornerRadius; colors: root.borderColors; angle: root.borderAngle }
           MouseArea { anchors.fill: parent; enabled: scope.pinned }
           HoverHandler { id: pillHover; onHoveredChanged: { if (hovered) { hoverTransfer.stop(); scope.hover = true } else hoverTransfer.restart() } }
+          Row {
+            anchors.right: parent.right; anchors.rightMargin: 108
+            anchors.bottom: parent.bottom; anchors.bottomMargin: 7
+            spacing: 2
+            opacity: scope.hover || scope.pinned ? 0 : 1
+            visible: opacity > 0; enabled: !scope.hover && !scope.pinned
+            Behavior on opacity { NumberAnimation { duration: Commons.Style.duration(120) } }
+            Island.BarGlyph { visible: scope.awakeIndicator; width: visible ? 24 : 0; glyph: "󰅶"; color: Commons.Color.accent; glyphFont: Commons.Style.font.family; Accessible.role: Accessible.Button; Accessible.name: "Disable stay awake"; onClicked: if (root.idle) root.idle.setIdleEnabled(true) }
+            Island.BarGlyph { visible: scope.dndIndicator; width: visible ? 24 : 0; glyph: "󰂛"; color: Commons.Color.accent; glyphFont: Commons.Style.font.family; Accessible.role: Accessible.Button; Accessible.name: "Disable do not disturb"; onClicked: if (root.notifications) root.notifications.setDoNotDisturb(false) }
+            Island.BarGlyph { visible: scope.muteIndicator; width: visible ? 24 : 0; glyph: "󰖁"; color: Commons.Color.accent; glyphFont: Commons.Style.font.family; Accessible.role: Accessible.Button; Accessible.name: "Unmute audio"; onClicked: if (root.sink && root.sink.audio) root.sink.audio.muted = false }
+          }
+          Island.BarGlyph {
+            anchors.left: parent.left; anchors.leftMargin: 8; anchors.bottom: parent.bottom; anchors.bottomMargin: 18
+            width: 24; visible: scope.hover && !scope.pinned && scope.muteIndicator && surface.width > 365
+            glyph: "󰖁"; color: Commons.Color.accent; glyphFont: Commons.Style.font.family
+            Accessible.role: Accessible.Button; Accessible.name: "Unmute audio"
+            onClicked: if (root.sink && root.sink.audio) root.sink.audio.muted = false
+          }
           Island.QuickActions {
             id: quickActions
             anchors.right: parent.right; anchors.rightMargin: 12; anchors.bottom: parent.bottom; anchors.bottomMargin: 8
