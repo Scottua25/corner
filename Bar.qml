@@ -74,6 +74,7 @@ Item {
     function power(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "power" } }
     function bluetooth(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "bluetooth" } }
     function network(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "network" } }
+    function session(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].openSession() } }
     function close(): void { for (let s of root.scopes) { s.closeAll() } }
     function status(): string { return JSON.stringify({ screens: root.scopes.length, open: root.scopes.length ? root.scopes[0].pinned : false, weatherUpdated: root.scopes.length ? root.scopes[0].weather.updatedAt : 0, weatherFetching: root.scopes.length ? root.scopes[0].weather.fetching : false, view: root.scopes.length ? root.scopes[0].view : "", wifi: Networking.wifiEnabled, idleAvailable: !!root.idle, notificationsAvailable: !!root.notifications, sinkAvailable: !!root.sink, batteryAvailable: !!root.battery }) }
   }
@@ -92,9 +93,28 @@ Item {
       readonly property bool muteIndicator: !!root.sink && !!root.sink.audio && root.sink.audio.muted
       readonly property bool batteryIndicator: !!root.battery && root.battery.ready && root.battery.isLaptopBattery && (root.battery.state === UPowerDeviceState.Charging || (UPower.onBattery && root.battery.percentage <= 0.2))
       readonly property int indicatorCount: (awakeIndicator ? 1 : 0) + (dndIndicator ? 1 : 0) + (muteIndicator ? 1 : 0) + (batteryIndicator ? 1 : 0)
+      property bool canSuspend: false
+      property bool canHibernate: false
+      property string pendingSessionAction: ""
+      function openSession() { pendingSessionAction = ""; view = "session"; if (!sleepCapabilities.running) sleepCapabilities.running = true }
+      function sessionAction(action) {
+        if (action === "logout" || action === "reboot" || action === "shutdown") { pendingSessionAction = action; return }
+        let command = action === "lock" ? ["omarchy-system-lock"] : action === "suspend" && canSuspend ? ["systemctl", "suspend"] : action === "hibernate" && canHibernate ? ["systemctl", "hibernate"] : []
+        if (command.length) { closeAll(); Quickshell.execDetached(command) }
+      }
+      function confirmSessionAction() {
+        let action = pendingSessionAction
+        if (["logout", "reboot", "shutdown"].indexOf(action) < 0) return
+        pendingSessionAction = ""; closeAll(); Quickshell.execDetached(["omarchy-system", action])
+      }
+      Process {
+        id: sleepCapabilities
+        command: ["bash", "-c", "if ! omarchy-sleep-disabled; then if ! omarchy-toggle-enabled suspend-off; then echo suspend; fi; if omarchy-hibernation-available; then echo hibernate; fi; fi"]
+        stdout: StdioCollector { onStreamFinished: { scope.canSuspend = text.split(/\s+/).indexOf("suspend") >= 0; scope.canHibernate = text.split(/\s+/).indexOf("hibernate") >= 0 } }
+      }
       readonly property real idleHeight: Math.max(26, Math.ceil(heroClock.implicitHeight * (14 / 30)) + 8)
       readonly property real idleWidth: Math.ceil(heroClock.implicitWidth * (14 / 30)) + 24
-      readonly property real toolHeight: view === "network" ? networkView.preferredContentHeight : view === "bluetooth" ? bluetoothView.preferredContentHeight : view === "power" ? powerView.preferredContentHeight : view === "weather" ? weatherView.preferredContentHeight : view === "calendar" ? calendarView.preferredContentHeight : audioView.preferredContentHeight
+      readonly property real toolHeight: view === "session" ? 210 : view === "network" ? networkView.preferredContentHeight : view === "bluetooth" ? bluetoothView.preferredContentHeight : view === "power" ? powerView.preferredContentHeight : view === "weather" ? weatherView.preferredContentHeight : view === "calendar" ? calendarView.preferredContentHeight : audioView.preferredContentHeight
       property string view: "dashboard"
       function closeAll() { pinned = false; view = "dashboard"; resetMenu() }
       Component.onCompleted: root.scopes = root.scopes.concat([scope])
@@ -174,10 +194,17 @@ Item {
             anchors.fill: parent; anchors.margins: 16; spacing: 8
             opacity: scope.pinned && scope.view === "dashboard" ? Math.max(0, Math.min(1, (surface.height - 120) / 120)) : 0
             visible: opacity > 0; enabled: scope.pinned && opacity > 0.95
-            Row {
-              spacing: 6
-              MiniButton { label: "󰀻"; tip: "Omarchy menu"; onClicked: { scope.pinned = false; root.menu() } }
-              Repeater { model: root.preferences.workspaceCount; MiniButton { required property int index; label: String(index + 1); active: Hyprland.focusedMonitor && Hyprland.focusedMonitor.activeWorkspace && Hyprland.focusedMonitor.activeWorkspace.id === index + 1; onClicked: { Hyprland.dispatch("hl.dsp.focus({ workspace = \"" + (index + 1) + "\" })"); scope.pinned = false } } }
+            Item {
+              width: parent.width; height: 28
+              // Follow the implemented anchor; bind this to the effective corner when positions are implemented.
+              LayoutMirroring.enabled: false
+              LayoutMirroring.childrenInherit: true
+              Row {
+                anchors.left: parent.left; spacing: 6
+                MiniButton { label: "󰀻"; tip: "Omarchy menu"; onClicked: { scope.pinned = false; root.menu() } }
+                Repeater { model: root.preferences.workspaceCount; MiniButton { required property int index; label: String(index + 1); active: Hyprland.focusedMonitor && Hyprland.focusedMonitor.activeWorkspace && Hyprland.focusedMonitor.activeWorkspace.id === index + 1; onClicked: { Hyprland.dispatch("hl.dsp.focus({ workspace = \"" + (index + 1) + "\" })"); scope.pinned = false } } }
+              }
+              MiniButton { anchors.right: parent.right; label: "󰐥"; tip: "Session power"; onClicked: scope.openSession() }
             }
             Island.ControlCenter {
               width: parent.width; active: scope.pinned
@@ -255,6 +282,52 @@ Item {
               viewActive: scope.pinned && scope.view === "network"
               bar: networkBar
               onBackRequested: scope.closeAll()
+            }
+          }
+          Column {
+            anchors.fill: parent; anchors.margins: 16; spacing: 8
+            visible: scope.pinned && scope.view === "session"
+            Row {
+              spacing: 10
+              MiniButton { label: "‹"; tip: "Back to dashboard"; onClicked: { scope.pendingSessionAction = ""; scope.view = "dashboard" } }
+              Text { anchors.verticalCenter: parent.verticalCenter; text: "Session"; textFormat: Text.PlainText; color: root.ink; font.pixelSize: 15; font.bold: true }
+            }
+            Flickable {
+              width: parent.width; height: Math.max(0, parent.height - 36)
+              contentHeight: sessionContent.implicitHeight; clip: true
+              Column {
+                id: sessionContent
+                width: parent.width; spacing: 8
+                Grid {
+                  width: parent.width; columns: 2; columnSpacing: 8; rowSpacing: 8
+                  Repeater {
+                    model: [
+                      { label: "Lock", glyph: "", action: "lock", available: true },
+                      { label: "Suspend", glyph: "󰒲", action: "suspend", available: scope.canSuspend },
+                      { label: "Hibernate", glyph: "󰤁", action: "hibernate", available: scope.canHibernate },
+                      { label: "Log out", glyph: "󰍃", action: "logout", available: true },
+                      { label: "Restart", glyph: "󰜉", action: "reboot", available: true },
+                      { label: "Shut down", glyph: "󰐥", action: "shutdown", available: true }
+                    ].filter(function(item) { return item.action !== "hibernate" || item.available })
+                    Rectangle {
+                      required property var modelData
+                      width: (sessionContent.width - 8) / 2; height: 38; radius: 9
+                      enabled: modelData.available
+                      color: Qt.alpha(root.ink, !enabled ? 0.035 : sessionMouse.pressed ? 0.23 : sessionMouse.containsMouse ? 0.16 : 0.08)
+                      opacity: enabled ? 1 : 0.45
+                      Text { anchors.left: parent.left; anchors.leftMargin: 12; anchors.verticalCenter: parent.verticalCenter; text: modelData.glyph + "  " + modelData.label; textFormat: Text.PlainText; color: root.ink; font.family: Commons.Style.font.family; font.pixelSize: 13 }
+                      MouseArea { id: sessionMouse; anchors.fill: parent; hoverEnabled: true; onClicked: scope.sessionAction(modelData.action) }
+                      Accessible.role: Accessible.Button; Accessible.name: modelData.label
+                    }
+                  }
+                }
+                Row {
+                  visible: scope.pendingSessionAction !== ""; spacing: 8
+                  Text { anchors.verticalCenter: parent.verticalCenter; text: scope.pendingSessionAction === "logout" ? "Log out?" : scope.pendingSessionAction === "reboot" ? "Restart?" : "Shut down?"; textFormat: Text.PlainText; color: root.ink; font.pixelSize: 13 }
+                  MiniButton { width: 68; label: "Cancel"; tip: "Cancel"; onClicked: scope.pendingSessionAction = "" }
+                  MiniButton { width: 72; label: "Confirm"; tip: "Confirm session action"; active: true; onClicked: scope.confirmSessionAction() }
+                }
+              }
             }
           }
           Column {
