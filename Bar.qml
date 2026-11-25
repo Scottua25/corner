@@ -18,6 +18,7 @@ import "bluetooth" as BluetoothPanel
 import "power" as PowerPanel
 import "audio" as AudioPanel
 import "weather" as WeatherPanel
+import "calendar" as CalendarPanel
 import "Settings.js" as Settings
 
 Item {
@@ -66,6 +67,7 @@ Item {
   IpcHandler {
     target: "corner.bar"
     function open(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.readBrightness() } }
+    function calendar(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "calendar" } }
     function weather(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "weather" } }
     function audio(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "audio" } }
     function power(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "power" } }
@@ -89,7 +91,7 @@ Item {
       readonly property bool batteryIndicator: !!root.battery && root.battery.ready && root.battery.isLaptopBattery && (root.battery.state === UPowerDeviceState.Charging || (UPower.onBattery && root.battery.percentage <= 0.2))
       readonly property int indicatorCount: (awakeIndicator ? 1 : 0) + (dndIndicator ? 1 : 0) + (muteIndicator ? 1 : 0) + (batteryIndicator ? 1 : 0)
       readonly property real idleWidth: Math.ceil(heroClock.implicitWidth * (14 / 30)) + 24
-      readonly property real toolHeight: view === "network" ? networkView.preferredContentHeight : view === "bluetooth" ? bluetoothView.preferredContentHeight : view === "power" ? powerView.preferredContentHeight : view === "weather" ? weatherView.preferredContentHeight : audioView.preferredContentHeight
+      readonly property real toolHeight: view === "network" ? networkView.preferredContentHeight : view === "bluetooth" ? bluetoothView.preferredContentHeight : view === "power" ? powerView.preferredContentHeight : view === "weather" ? weatherView.preferredContentHeight : view === "calendar" ? calendarView.preferredContentHeight : audioView.preferredContentHeight
       property string view: "dashboard"
       function closeAll() { pinned = false; view = "dashboard"; resetMenu() }
       Component.onCompleted: root.scopes = root.scopes.concat([scope])
@@ -172,7 +174,6 @@ Item {
               spacing: 6
               MiniButton { label: "󰀻"; tip: "Omarchy menu"; onClicked: { scope.pinned = false; root.menu() } }
               Repeater { model: root.preferences.workspaceCount; MiniButton { required property int index; label: String(index + 1); active: Hyprland.focusedMonitor && Hyprland.focusedMonitor.activeWorkspace && Hyprland.focusedMonitor.activeWorkspace.id === index + 1; onClicked: { Hyprland.dispatch("hl.dsp.focus({ workspace = \"" + (index + 1) + "\" })"); scope.pinned = false } } }
-              Text { anchors.verticalCenter: parent.verticalCenter; text: clock.date.toLocaleDateString(Qt.locale(Commons.I18n.formatLocale), "dddd, MMMM d"); textFormat: Text.PlainText; color: root.ink; font.pixelSize: 12 }
             }
             Island.ControlCenter {
               width: parent.width; active: scope.pinned
@@ -195,6 +196,12 @@ Item {
               onOpenPanel: function(id) { if (id === "omarchy.audio") scope.view = "audio" }
               onSetBrightness: function(v) { root.setBrightness(v) }
               onSetVolume: function(v) { if (root.sink && root.sink.audio) { root.sink.audio.muted = false; root.sink.audio.volume = v } }
+            }
+            Rectangle {
+              width: parent.width; height: 48; radius: 24; color: Qt.alpha(root.ink, calendarHover.containsMouse ? 0.15 : 0.08)
+              Text { anchors.left: parent.left; anchors.leftMargin: 14; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 28; elide: Text.ElideRight; text: "󰃭  Calendar · No event source connected"; textFormat: Text.PlainText; color: root.ink; font.pixelSize: 12 }
+              MouseArea { id: calendarHover; anchors.fill: parent; hoverEnabled: true; onClicked: scope.view = "calendar" }
+              Accessible.role: Accessible.Button; Accessible.name: "Open calendar"
             }
             Rectangle {
               width: parent.width; height: 48; radius: 24; color: Qt.alpha(root.ink, weatherHover.containsMouse ? 0.15 : 0.08)
@@ -260,6 +267,12 @@ Item {
               }
             }
           }
+          Column {
+            anchors.fill: parent; anchors.margins: 16; spacing: 8
+            visible: scope.pinned && scope.view === "calendar"
+            MiniButton { label: "‹"; tip: "Back to dashboard"; onClicked: scope.view = "dashboard" }
+            CalendarPanel.Panel { id: calendarView; width: parent.width; height: parent.height - 44; bar: networkBar; viewActive: scope.pinned && scope.view === "calendar"; onBackRequested: scope.closeAll() }
+          }
           QtObject {
             id: networkBar
             property color foreground: root.ink
@@ -292,6 +305,16 @@ Item {
             scale: factor
             x: surface.width - rightOffset - width * factor
             y: surface.height - bottomOffset - height * factor
+          }
+          Text {
+            id: dashboardDate
+            anchors.right: parent.right; anchors.rightMargin: scope.idleWidth + 8
+            anchors.bottom: parent.bottom; anchors.bottomMargin: 12
+            text: clock.date.toLocaleDateString(Qt.locale(Commons.I18n.formatLocale), "ddd, MMM d")
+            textFormat: Text.PlainText; color: root.ink; font.pixelSize: 12
+            visible: scope.pinned && scope.view === "dashboard"
+            MouseArea { anchors.fill: parent; onClicked: scope.view = "calendar" }
+            Accessible.role: Accessible.Button; Accessible.name: "Open calendar, " + text
           }
           MouseArea { anchors.right: parent.right; anchors.bottom: parent.bottom; width: scope.idleWidth; height: 38; enabled: !scope.pinned; onClicked: { scope.pinned = true; root.readBrightness(); Qt.callLater(function() { keyFocus.forceActiveFocus() }) } }
         }

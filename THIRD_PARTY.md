@@ -3,3 +3,5 @@
 `network/`, `bluetooth/`, `power/`, and `audio/` adapt the Island fork’s copies of Omarchy’s panel widgets. Omarchy is MIT licensed; its license is in `LICENSE.omarchy`.
 
 `weather/` adapts the Island fork's Omarchy weather panel and model under the MIT licenses above.
+
+`calendar/` adapts the Island fork's Omarchy clock/calendar panel and model under the MIT licenses above.

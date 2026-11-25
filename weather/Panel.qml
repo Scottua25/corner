@@ -17,7 +17,7 @@ Panel {
   function applyLocation() { configuredLocationState = cornerLocation ? {name: cornerLocation, latitude: null, longitude: null} : savedLocation }
   onCornerLocationChanged: applyLocation()
   signal backRequested()
-  onViewActiveChanged: { if (viewActive) controller.show(); else controller.hide() }
+  onViewActiveChanged: { if (viewActive) controller.show(); else close() }
   manageIpc: false
 
   property var anchorItem: null
