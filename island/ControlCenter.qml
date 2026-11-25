@@ -13,6 +13,13 @@ Column {
   property var player: null
   property bool wifiOn: false
   property string wifiName: ""
+  property bool idleAvailable: true
+  property bool dndAvailable: true
+  property bool wifiAvailable: true
+  property bool btAvailable: true
+  property bool batteryAvailable: false
+  property string batteryState: ""
+  property string powerProfile: ""
   property bool btOn: false
   property string btDevice: ""
   property bool stayAwake: false
@@ -24,6 +31,7 @@ Column {
   property bool active: false
   // style
   property color accent: "white"
+  property color bgForAccent: "black"
   property color textColor: "white"
   property color subColor: "gray"
   property color red: "red"
@@ -36,6 +44,9 @@ Column {
   readonly property real artSize: 58
 
   property var plugins: []          // ids in ~/.config/omarchy/plugins
+  signal manageWifi()
+  signal manageBt()
+  signal managePower()
   signal toggleWifi()
   signal toggleBt()
   signal toggleCaffeine()
@@ -50,102 +61,56 @@ Column {
   // ── Brightness (read when the dashboard opens) ────────────────────────────
   property real brightness: 1
   signal setBrightness(real value)
-  // ── Top blocks ────────────────────────────────────────────────────────────
-  Row {
-    id: tiles
+  // Two independent hit areas avoid a button press also opening its panel.
+  Grid {
+    id: connGrid
     width: parent.width
-    spacing: 12
-
-    // Connections
-    Rectangle {
-      id: connTile
-      // Without music, connections take the full width, in a 2×2 grid.
-      width: parent.width
-      height: 2 * 44 + 2 + 24
-      radius: 26
-      color: Qt.alpha(cc.textColor, 0.07)
-      Grid {
-        id: connGrid
-        anchors.fill: parent
-        anchors.margins: 12
-        columns: 2
-        columnSpacing: 10
-        rowSpacing: 2
-        Repeater {
-          model: [
-            { glyph: cc.wifiOn ? "󰤨" : "󰤮", title: "Wi-Fi", sub: cc.wifiOn ? (cc.wifiName || I18n.t("on")) : I18n.t("off"), on: cc.wifiOn, act: "wifi", panel: "" },
-            { glyph: cc.btOn ? "󰂯" : "󰂲", title: "Bluetooth", sub: cc.btOn ? (cc.btDevice || I18n.t("on")) : I18n.t("off"), on: cc.btOn, act: "bt", panel: "" },
-            { glyph: "󰅶", title: I18n.t("caffeine"), sub: cc.stayAwake ? I18n.t("caffeineOn") : I18n.t("off"), on: cc.stayAwake, act: "caffeine", panel: "" },
-            { glyph: "󰂛", title: I18n.t("dnd"), sub: cc.dnd ? I18n.t("active") : I18n.t("off"), on: cc.dnd, act: "dnd", panel: "" }
-          ]
-          Item {
-            required property var modelData
-            width: (connGrid.width - (connGrid.columns - 1) * connGrid.columnSpacing) / connGrid.columns
-            height: 44
-            Rectangle {
-              id: dot
-              anchors.left: parent.left
-              anchors.verticalCenter: parent.verticalCenter
-              width: 36; height: 36; radius: 18
-              color: modelData.on ? cc.accent : Qt.alpha(cc.textColor, dotHover.hovered ? 0.2 : 0.12)
-              Behavior on color { ColorAnimation { duration: Commons.Style.duration(140) } }
-              scale: dotTap.pressed ? 0.9 : 1
-              Behavior on scale { NumberAnimation { duration: Commons.Style.duration(90) } }
-              Text {
-                anchors.centerIn: parent
-                text: modelData.glyph
-                color: modelData.on ? "white" : cc.textColor
-                font.family: cc.glyphFont
-                font.pixelSize: 15
-              }
-              HoverHandler { id: dotHover; cursorShape: Qt.PointingHandCursor }
-              TapHandler {
-                id: dotTap
-                gesturePolicy: TapHandler.ReleaseWithinBounds
-                onTapped: {
-                  if (modelData.act === "wifi") cc.toggleWifi()
-                  else if (modelData.act === "bt") cc.toggleBt()
-                  else if (modelData.act === "caffeine") cc.toggleCaffeine()
-                  else cc.toggleDnd()
-                }
-              }
-            }
-            Column {
-              anchors.left: dot.right
-              anchors.leftMargin: 10
-              anchors.right: parent.right
-              anchors.verticalCenter: parent.verticalCenter
-              Text {
-                width: parent.width
-                text: modelData.title
-                elide: Text.ElideRight
-                color: cc.textColor
-                font.family: cc.textFont
-                font.pixelSize: 13
-                font.weight: Font.DemiBold
-              }
-              Text {
-                width: parent.width
-                text: modelData.sub
-                textFormat: Text.PlainText
-                elide: Text.ElideRight
-                color: cc.subColor
-                font.family: cc.textFont
-                font.pixelSize: 11
-              }
-            }
-            // Click on the name: opens the full panel
-            HoverHandler { enabled: modelData.panel !== ""; cursorShape: Qt.PointingHandCursor }
-            TapHandler {
-              enabled: modelData.panel !== ""
-              gesturePolicy: TapHandler.ReleaseWithinBounds
-              onTapped: cc.openPanel(modelData.panel)
-            }
+    columns: 2; columnSpacing: 8; rowSpacing: 8
+    Repeater {
+      model: [
+        { glyph: cc.wifiOn ? "󰤨" : "󰤮", title: "Wi-Fi", sub: cc.wifiOn ? (cc.wifiName || I18n.t("on")) : I18n.t("off"), on: cc.wifiOn, available: cc.wifiAvailable, act: "wifi" },
+        { glyph: cc.btOn ? "󰂯" : "󰂲", title: "Bluetooth", sub: cc.btOn ? (cc.btDevice || I18n.t("on")) : I18n.t("off"), on: cc.btOn, available: cc.btAvailable, act: "bt" },
+        { glyph: "󰅶", title: I18n.t("caffeine"), sub: cc.stayAwake ? I18n.t("caffeineOn") : I18n.t("off"), on: cc.stayAwake, available: cc.idleAvailable, act: "caffeine" },
+        { glyph: "󰂛", title: I18n.t("dnd"), sub: cc.dnd ? I18n.t("active") : I18n.t("off"), on: cc.dnd, available: cc.dndAvailable, act: "dnd" },
+        { glyph: "󰁹", title: "Battery", sub: cc.batteryState + (cc.powerProfile ? " · " + cc.powerProfile : ""), on: false, available: cc.batteryAvailable, act: "power" }
+      ].filter(function(item) { return item.act !== "power" || cc.batteryAvailable })
+      Rectangle {
+        id: pill
+        required property var modelData
+        width: (connGrid.width - connGrid.columnSpacing) / 2; height: 48; radius: 24
+        color: Qt.alpha(cc.textColor, !modelData.available ? 0.035 : body.containsMouse ? 0.15 : 0.08)
+        opacity: modelData.available ? 1 : 0.45
+        function action() {
+          if (modelData.act === "wifi") cc.toggleWifi()
+          else if (modelData.act === "bt") cc.toggleBt()
+          else if (modelData.act === "caffeine") cc.toggleCaffeine()
+          else if (modelData.act === "dnd") cc.toggleDnd()
+          else cc.managePower()
+        }
+        MouseArea {
+          id: body; anchors.fill: parent; hoverEnabled: true; enabled: pill.modelData.available
+          onClicked: {
+            if (pill.modelData.act === "wifi") cc.manageWifi()
+            else if (pill.modelData.act === "bt") cc.manageBt()
+            else pill.action()
           }
         }
+        Rectangle {
+          id: dot; x: 6; anchors.verticalCenter: parent.verticalCenter
+          width: 36; height: 36; radius: 18
+          color: pill.modelData.on ? cc.accent : Qt.alpha(cc.textColor, click.containsMouse ? 0.22 : 0.12)
+          Text { anchors.centerIn: parent; text: pill.modelData.glyph; textFormat: Text.PlainText; color: pill.modelData.on ? cc.bgForAccent : cc.textColor; font.family: cc.glyphFont; font.pixelSize: 15 }
+          MouseArea { id: click; anchors.fill: parent; hoverEnabled: true; enabled: pill.modelData.available; onClicked: pill.action() }
+          Accessible.role: Accessible.Button; Accessible.name: pill.modelData.title
+        }
+        Column {
+          anchors.left: dot.right; anchors.leftMargin: 8; anchors.right: parent.right; anchors.rightMargin: 6; anchors.verticalCenter: parent.verticalCenter
+          Text { width: parent.width; text: pill.modelData.title; textFormat: Text.PlainText; elide: Text.ElideRight; color: cc.textColor; font.family: cc.textFont; font.pixelSize: 12; font.weight: Font.DemiBold }
+          Text { width: parent.width; text: pill.modelData.available ? pill.modelData.sub : "Unavailable"; textFormat: Text.PlainText; elide: Text.ElideRight; color: cc.subColor; font.family: cc.textFont; font.pixelSize: 10 }
+        }
+        Accessible.role: Accessible.Button; Accessible.name: pill.modelData.title + ": " + pill.modelData.sub
       }
     }
-
   }
 
   // ── Brightness and volume sliders ─────────────────────────────────────────

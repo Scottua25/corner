@@ -17,6 +17,7 @@ import "network" as Network
 import "bluetooth" as BluetoothPanel
 import "power" as PowerPanel
 import "audio" as AudioPanel
+import "Settings.js" as Settings
 
 Item {
   id: root
@@ -26,6 +27,13 @@ Item {
   property var barWidgetRegistry: null
   property var pluginRegistry: null
   property bool barHidden: false
+  property var preferences: Settings.normalize({})
+  FileView {
+    path: (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config") + "/omarchy-corner/settings.json"
+    watchChanges: true; printErrors: false
+    onFileChanged: reload()
+    onLoaded: { try { root.preferences = Settings.normalize(JSON.parse(text())) } catch (e) { console.warn("corner: invalid settings; retaining last valid values") } }
+  }
   readonly property string position: "bottom"
   readonly property bool vertical: false
   readonly property int barSize: 0
@@ -110,7 +118,7 @@ Item {
           id: surface
           anchors.right: parent.right; anchors.bottom: parent.bottom
           width: scope.pinned ? (scope.view !== "dashboard" ? Math.min(win.width, 480) : Math.min(win.width, 440)) : scope.hover ? 350 + (scope.muteIndicator ? 26 : 0) : scope.idleWidth + scope.indicatorCount * 26
-          height: scope.pinned ? (scope.view !== "dashboard" ? Math.min(win.height, Math.max(160, scope.toolHeight + 76)) : Math.min(win.height, scope.trayMenu ? 490 : 370)) : scope.hover ? 60 : 38
+          height: scope.pinned ? (scope.view !== "dashboard" ? Math.min(win.height, Math.max(160, scope.toolHeight + 76)) : Math.min(win.height, dashboardContents.implicitHeight + 70)) : scope.hover ? 60 : 38
           topLeftRadius: Math.min(Commons.Style.cornerRadius, height / 2)
           topRightRadius: 0; bottomLeftRadius: 0; bottomRightRadius: 0
           color: root.bg; clip: true
@@ -141,7 +149,7 @@ Item {
           Island.QuickActions {
             id: quickActions
             anchors.right: parent.right; anchors.rightMargin: 12; anchors.bottom: parent.bottom; anchors.bottomMargin: 8
-            cornerPosition: "bottom-right"; clockHidden: true; timeText: Qt.formatTime(clock.date, "h:mm AP")
+            cornerPosition: "bottom-right"; clockHidden: true; timeText: Qt.formatTime(clock.date, root.preferences.clockFormat)
             pct: root.battery ? root.battery.percentage : 0; hasBattery: !!root.battery && root.battery.ready
             charging: !UPower.onBattery; stayAwake: !!root.idle && root.idle.stayAwake; dnd: !!root.notifications && root.notifications.doNotDisturb
             accent: Commons.Color.accent; textColor: root.ink; green: "#30d158"; red: Commons.Color.urgent
@@ -154,12 +162,14 @@ Item {
             onDndToggle: if (root.notifications) root.notifications.setDoNotDisturb(!root.notifications.doNotDisturb)
           }
           Column {
+            id: dashboardContents
             anchors.fill: parent; anchors.margins: 16; spacing: 8
             opacity: scope.pinned && scope.view === "dashboard" ? Math.max(0, Math.min(1, (surface.height - 120) / 120)) : 0
             visible: opacity > 0; enabled: scope.pinned && opacity > 0.95
             Row {
               spacing: 6
-              Repeater { model: 5; MiniButton { required property int index; label: String(index + 1); active: Hyprland.focusedMonitor && Hyprland.focusedMonitor.activeWorkspace && Hyprland.focusedMonitor.activeWorkspace.id === index + 1; onClicked: { Hyprland.dispatch("hl.dsp.focus({ workspace = \"" + (index + 1) + "\" })"); scope.pinned = false } } }
+              MiniButton { label: "󰀻"; tip: "Omarchy menu"; onClicked: { scope.pinned = false; root.menu() } }
+              Repeater { model: root.preferences.workspaceCount; MiniButton { required property int index; label: String(index + 1); active: Hyprland.focusedMonitor && Hyprland.focusedMonitor.activeWorkspace && Hyprland.focusedMonitor.activeWorkspace.id === index + 1; onClicked: { Hyprland.dispatch("hl.dsp.focus({ workspace = \"" + (index + 1) + "\" })"); scope.pinned = false } } }
               Text { anchors.verticalCenter: parent.verticalCenter; text: clock.date.toLocaleDateString(Qt.locale(Commons.I18n.formatLocale), "dddd, MMMM d"); textFormat: Text.PlainText; color: root.ink; font.pixelSize: 12 }
             }
             Island.ControlCenter {
@@ -169,8 +179,15 @@ Item {
               brightness: root.brightness; volume: root.sink && root.sink.audio ? root.sink.audio.volume : 0; muted: root.sink && root.sink.audio ? root.sink.audio.muted : false
               accent: Commons.Color.accent; textColor: root.ink; subColor: Qt.alpha(root.ink, 0.6)
               textFont: Commons.Style.font.family; glyphFont: Commons.Style.font.family
-              onToggleWifi: scope.view = "network"
-              onToggleBt: scope.view = "bluetooth"
+              wifiAvailable: Networking.backend === NetworkBackendType.NetworkManager; btAvailable: !!root.adapter; idleAvailable: !!root.idle; dndAvailable: !!root.notifications
+              batteryAvailable: !!root.battery && root.battery.ready && root.battery.isLaptopBattery
+              batteryState: root.battery ? Math.round(root.battery.percentage * 100) + "% · " + (root.battery.state === UPowerDeviceState.Charging ? "Charging" : root.battery.state === UPowerDeviceState.FullyCharged ? "Charged" : UPower.onBattery ? "On battery" : "Plugged in") : ""
+              powerProfile: powerView.activeProfile; bgForAccent: root.bg
+              onManageWifi: scope.view = "network"
+              onManageBt: scope.view = "bluetooth"
+              onManagePower: scope.view = "power"
+              onToggleWifi: Networking.wifiEnabled = !Networking.wifiEnabled
+              onToggleBt: if (root.adapter) Quickshell.execDetached(["omarchy-bluetooth-power", root.adapter.enabled ? "off" : "on"])
               onToggleCaffeine: if (root.idle) root.idle.setIdleEnabled(root.idle.stayAwake)
               onToggleDnd: if (root.notifications) root.notifications.setDoNotDisturb(!root.notifications.doNotDisturb)
               onOpenPanel: function(id) { if (id === "omarchy.audio") scope.view = "audio" }
@@ -179,10 +196,7 @@ Item {
             }
             Row {
               spacing: 8
-              Island.BatteryIcon { TapHandler { onTapped: scope.view = "power" } anchors.verticalCenter: parent.verticalCenter; level: root.battery ? root.battery.percentage : 0; charging: !UPower.onBattery; tint: Commons.Color.accent; outline: root.ink; visible: !!root.battery && root.battery.ready }
-              Text { anchors.verticalCenter: parent.verticalCenter; text: root.battery && root.battery.ready ? Math.round(root.battery.percentage * 100) + "%" : ""; color: root.ink; font.pixelSize: 12; textFormat: Text.PlainText }
               Repeater { model: SystemTray.items; delegate: Item { required property var modelData; width: 24; height: 24; IconImage { anchors.centerIn: parent; width: 18; height: 18; source: modelData.icon } MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton; onClicked: function(mouse) { if (modelData.menu && (mouse.button === Qt.RightButton || modelData.onlyMenu)) { scope.resetMenu(); scope.trayItem = modelData; scope.trayMenu = modelData.menu } else modelData.activate() } } } }
-              Island.BarGlyph { glyph: "󰀻"; color: root.ink; glyphFont: Commons.Style.font.family; onClicked: { scope.pinned = false; root.menu() } }
             }
             ListView { visible: !!scope.trayMenu; width: parent.width; height: 100; clip: true; model: scope.submenuStack.length ? scope.submenuStack[scope.submenuStack.length - 1].children : menuOpener.children; delegate: Text { required property var modelData; width: ListView.view.width; height: 22; text: String(modelData.text || ""); textFormat: Text.PlainText; color: root.ink; font.pixelSize: 12; elide: Text.ElideRight; MouseArea { anchors.fill: parent; enabled: modelData.enabled && !modelData.isSeparator; onClicked: { if (modelData.hasChildren) scope.enterMenu(modelData); else { modelData.triggered(); scope.resetMenu(); scope.pinned = false } } } } }
           }
@@ -228,7 +242,7 @@ Item {
           }
           Text {
             id: heroClock
-            text: Qt.formatTime(clock.date, "h:mm AP"); textFormat: Text.PlainText
+            text: Qt.formatTime(clock.date, root.preferences.clockFormat); textFormat: Text.PlainText
             color: root.ink; font.family: Commons.Style.font.family
             font.pixelSize: 30; font.weight: Font.Bold; font.features: { "tnum": 1 }
             transformOrigin: Item.TopLeft
@@ -252,7 +266,7 @@ Item {
           MouseArea { anchors.right: parent.right; anchors.bottom: parent.bottom; width: scope.idleWidth; height: 38; enabled: !scope.pinned; onClicked: { scope.pinned = true; root.readBrightness(); Qt.callLater(function() { keyFocus.forceActiveFocus() }) } }
         }
         Item { id: keyFocus; focus: true; Keys.onEscapePressed: { if (scope.trayMenu) scope.backMenu(); else scope.closeAll() } }
-        Connections { target: scope; function onPinnedChanged() { if (scope.pinned) Qt.callLater(function() { keyFocus.forceActiveFocus() }) } }
+        Connections { target: scope; function onPinnedChanged() { if (scope.pinned) { powerView.refresh(); Qt.callLater(function() { keyFocus.forceActiveFocus() }) } } }
       }
     }
   }
