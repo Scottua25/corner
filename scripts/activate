@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -euo pipefail
+repo=$(cd "$(dirname "$0")/.." && pwd)
+config="$HOME/.config/omarchy/shell.json"
+plugin="$HOME/.config/omarchy/plugins/corner.bar"
+backup="$repo/shell-before-corner.json"
+if [[ -e "$plugin" || -L "$plugin" ]]; then echo "Plugin path already exists: $plugin" >&2; exit 1; fi
+if [[ ! -e "$backup" ]]; then cp -p "$config" "$backup"; fi
+ln -s "$repo" "$plugin"
+systemctl --user stop omarchy-island.service
+python3 - "$config" <<'PY'
+import json, os, sys, tempfile
+path = sys.argv[1]
+with open(path) as f: data = json.load(f)
+data.setdefault('bar', {})['id'] = 'corner.bar'
+fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix='.corner-')
+with os.fdopen(fd, 'w') as f: json.dump(data, f, indent=2); f.write('\n')
+os.replace(tmp, path)
+PY
+omarchy-shell -q shell rescanPlugins
