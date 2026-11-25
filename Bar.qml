@@ -98,8 +98,8 @@ Item {
             visible: surface.width > 260; spacing: 5
             MiniButton { label: "󰀻"; tip: "Tray"; onClicked: { scope.pinned = true; scope.trayItem = null; root.readBrightness() } }
             MiniButton { label: "󰕾"; tip: "Volume"; onClicked: { scope.pinned = true; root.readBrightness() } }
-            MiniButton { label: Networking.wifiEnabled ? "󰖩" : "󰖪"; tip: "Wi-Fi"; onClicked: Networking.wifiEnabled = !Networking.wifiEnabled }
-            MiniButton { label: "󰂯"; tip: "Bluetooth"; onClicked: Quickshell.execDetached(["omarchy-bluetooth-power", root.adapter && root.adapter.enabled ? "off" : "on"]) }
+            MiniButton { label: Networking.wifiEnabled ? "󰖩" : "󰖪"; tip: "Wi-Fi"; active: Networking.wifiEnabled; enabled: Networking.backend === NetworkBackendType.NetworkManager; onClicked: Networking.wifiEnabled = !Networking.wifiEnabled }
+            MiniButton { label: "󰂯"; tip: "Bluetooth"; active: root.adapter && root.adapter.enabled; enabled: !!root.adapter; onClicked: Quickshell.execDetached(["omarchy-bluetooth-power", root.adapter && root.adapter.enabled ? "off" : "on"]) }
             MiniButton { label: "󰁹"; tip: "Battery"; onClicked: { scope.pinned = true; root.readBrightness() } }
           }
           Text { anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter; text: Qt.formatTime(clock.date, "h:mm AP"); textFormat: Text.PlainText; color: root.ink; font.pixelSize: 14; font.family: Commons.Style.font.family }
@@ -143,13 +143,13 @@ Item {
             Row {
               spacing: 5
               MiniButton { label: "󰖩"; tip: "Wi-Fi"; active: Networking.wifiEnabled; onClicked: Networking.wifiEnabled = !Networking.wifiEnabled }
-              MiniButton { label: "󰂯"; tip: "Bluetooth"; active: root.adapter && root.adapter.enabled; onClicked: Quickshell.execDetached(["omarchy-bluetooth-power", active ? "off" : "on"]) }
-              MiniButton { label: ""; tip: "Stay awake"; active: root.idle && root.idle.stayAwake; onClicked: if (root.idle) root.idle.setIdleEnabled(active) }
-              MiniButton { label: "󰂛"; tip: "Do not disturb"; active: root.notifications && root.notifications.doNotDisturb; onClicked: if (root.notifications) root.notifications.setDoNotDisturb(!active) }
+              MiniButton { label: "󰂯"; tip: "Bluetooth"; active: root.adapter && root.adapter.enabled; enabled: !!root.adapter; onClicked: Quickshell.execDetached(["omarchy-bluetooth-power", active ? "off" : "on"]) }
+              MiniButton { label: ""; tip: "Stay awake"; enabled: !!root.idle; active: root.idle && root.idle.stayAwake; onClicked: if (root.idle) root.idle.setIdleEnabled(active) }
+              MiniButton { label: "󰂛"; tip: "Do not disturb"; enabled: !!root.notifications; active: root.notifications && root.notifications.doNotDisturb; onClicked: if (root.notifications) root.notifications.setDoNotDisturb(!active) }
               Text { anchors.verticalCenter: parent.verticalCenter; color: root.ink; textFormat: Text.PlainText; font.pixelSize: 12; text: root.battery && root.battery.ready ? (UPower.onBattery ? "󰁹 " : "󰂄 ") + Math.round(root.battery.percentage * 100) + "%" : "" }
             }
-            Row { spacing: 6; Text { text: "󰕾"; color: root.ink; font.pixelSize: 16; anchors.verticalCenter: parent.verticalCenter } Slider { width: 250; from: 0; to: 1; value: root.sink && root.sink.audio ? root.sink.audio.volume : 0; onMoved: if (root.sink && root.sink.audio) { root.sink.audio.muted = false; root.sink.audio.volume = value } } }
-            Row { spacing: 6; Text { text: "󰃠"; color: root.ink; font.pixelSize: 16; anchors.verticalCenter: parent.verticalCenter } Slider { width: 250; from: 0.01; to: 1; value: root.brightness; onMoved: root.setBrightness(value) } }
+            Row { spacing: 6; Text { text: "󰕾"; color: root.ink; font.pixelSize: 16; anchors.verticalCenter: parent.verticalCenter } CompactSlider { width: 250; from: 0; to: 1; value: root.sink && root.sink.audio ? root.sink.audio.volume : 0; onMoved: if (root.sink && root.sink.audio) { root.sink.audio.muted = false; root.sink.audio.volume = value } } }
+            Row { spacing: 6; Text { text: "󰃠"; color: root.ink; font.pixelSize: 16; anchors.verticalCenter: parent.verticalCenter } CompactSlider { width: 250; from: 0.01; to: 1; value: root.brightness; onMoved: root.setBrightness(value) } }
             Row { spacing: 6; Repeater { model: SystemTray.items; delegate: Item { required property var modelData; width: 24; height: 24; IconImage { anchors.centerIn: parent; width: 18; height: 18; source: modelData.icon } MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton; onClicked: function(mouse) { if (modelData.menu && (mouse.button === Qt.RightButton || modelData.onlyMenu)) { scope.resetMenu(); scope.trayItem = modelData; scope.trayMenu = modelData.menu } else modelData.activate() } } } } }
             Text { text: clock.date.toLocaleDateString(Qt.locale(Commons.I18n.formatLocale), "dddd, MMMM d"); textFormat: Text.PlainText; color: root.ink; font.pixelSize: 12 }
             ListView {
@@ -170,11 +170,31 @@ Item {
     property bool active: false
     signal clicked()
     width: 28; height: 28; radius: 4
-    color: active ? Qt.alpha(Commons.Color.accent, 0.3) : (m.containsMouse ? Qt.alpha(root.ink, 0.12) : "transparent")
+    color: !enabled ? Qt.alpha(root.ink, 0.04) : m.pressed ? Qt.alpha(Commons.Color.accent, 0.55) : active ? Qt.alpha(Commons.Color.accent, m.containsMouse ? 0.45 : 0.3) : (m.containsMouse ? Qt.alpha(root.ink, 0.16) : Qt.alpha(root.ink, 0.06))
+    opacity: enabled ? 1 : 0.4
+    border.width: active ? 1 : 0
+    border.color: Commons.Color.accent
     Text { anchors.centerIn: parent; text: btn.label; textFormat: Text.PlainText; color: root.ink; font.pixelSize: 15; font.family: Commons.Style.font.family }
     MouseArea { id: m; anchors.fill: parent; hoverEnabled: true; onClicked: btn.clicked() }
-    ToolTip.visible: m.containsMouse && btn.tip !== ""
-    ToolTip.text: btn.tip
-    ToolTip.delay: 600
+    Accessible.role: Accessible.Button
+    Accessible.name: tip || label
   }
+  component CompactSlider: Slider {
+    id: slider
+    implicitHeight: 28
+    Accessible.name: from > 0 ? "Brightness" : "Volume"
+    background: Rectangle {
+      x: slider.leftPadding; y: slider.height / 2 - 2
+      width: slider.availableWidth - 38; height: 4; radius: 2
+      color: Qt.alpha(root.ink, 0.2)
+      Rectangle { width: parent.width * slider.visualPosition; height: parent.height; radius: 2; color: Commons.Color.accent }
+    }
+    handle: Rectangle {
+      x: slider.leftPadding + (slider.availableWidth - 38 - width) * slider.visualPosition
+      y: slider.height / 2 - height / 2
+      width: 10; height: 10; radius: 5; color: Commons.Color.accent
+    }
+    Text { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; text: Math.round(slider.value * 100) + "%"; textFormat: Text.PlainText; color: root.ink; font.pixelSize: 11 }
+  }
+
 }
