@@ -12,6 +12,7 @@ import Quickshell.Services.UPower
 import Quickshell.Services.SystemTray
 import qs.Commons as Commons
 import qs.Ui as Ui
+import "island" as Island
 
 Item {
   id: root
@@ -91,8 +92,8 @@ Item {
         Rectangle {
           id: surface
           anchors.right: parent.right; anchors.bottom: parent.bottom
-          width: scope.pinned ? 340 : scope.hover ? 288 : 112
-          height: scope.pinned ? (scope.trayMenu ? 380 : 260) : 38
+          width: scope.pinned ? 440 : scope.hover ? 350 : 112
+          height: scope.pinned ? (scope.trayMenu ? 490 : 370) : scope.hover ? 60 : 38
           topLeftRadius: Math.min(Commons.Style.cornerRadius, height / 2)
           topRightRadius: 0; bottomLeftRadius: 0; bottomRightRadius: 0
           color: root.bg; clip: true
@@ -101,48 +102,51 @@ Item {
           IslandBorder { position: "bottom-right"; borderWidth: root.borderWidth; rounding: Commons.Style.cornerRadius; colors: root.borderColors; angle: root.borderAngle }
           MouseArea { anchors.fill: parent; enabled: scope.pinned }
           HoverHandler { id: pillHover; onHoveredChanged: { if (hovered) { hoverTransfer.stop(); scope.hover = true } else hoverTransfer.restart() } }
-          Row {
-            anchors.left: parent.left; anchors.leftMargin: 10; anchors.verticalCenter: parent.verticalCenter
-            visible: opacity > 0; opacity: !scope.pinned ? Math.max(0, Math.min(1, (surface.width - 220) / 60)) : 0; enabled: !scope.pinned && opacity > 0.95; spacing: 5
-            MiniButton { label: "󰀻"; tip: "Tray"; onClicked: { scope.pinned = true; scope.trayItem = null; root.readBrightness() } }
-            MiniButton { label: "󰕾"; tip: "Volume"; onClicked: { scope.pinned = true; root.readBrightness() } }
-            MiniButton { label: Networking.wifiEnabled ? "󰖩" : "󰖪"; tip: "Wi-Fi"; active: Networking.wifiEnabled; enabled: Networking.backend === NetworkBackendType.NetworkManager; onClicked: Networking.wifiEnabled = !Networking.wifiEnabled }
-            MiniButton { label: "󰂯"; tip: "Bluetooth"; active: root.adapter && root.adapter.enabled; enabled: !!root.adapter; onClicked: Quickshell.execDetached(["omarchy-bluetooth-power", root.adapter && root.adapter.enabled ? "off" : "on"]) }
-            MiniButton { label: "󰁹"; tip: "Battery"; onClicked: { scope.pinned = true; root.readBrightness() } }
+          Island.QuickActions {
+            anchors.left: parent.left; anchors.leftMargin: 12; anchors.bottom: parent.bottom; anchors.bottomMargin: 8
+            cornerPosition: "bottom-right"; clockHidden: true; timeText: Qt.formatTime(clock.date, "h:mm AP")
+            pct: root.battery ? root.battery.percentage : 0; hasBattery: !!root.battery && root.battery.ready
+            charging: !UPower.onBattery; stayAwake: !!root.idle && root.idle.stayAwake; dnd: !!root.notifications && root.notifications.doNotDisturb
+            accent: Commons.Color.accent; textColor: root.ink; green: "#30d158"; red: Commons.Color.urgent
+            textFont: Commons.Style.font.family; displayFont: Commons.Style.font.family; glyphFont: Commons.Style.font.family
+            opacity: !scope.pinned ? Math.max(0, Math.min(1, (surface.width - 260) / 70)) : 0
+            visible: opacity > 0; enabled: !scope.pinned && opacity > 0.95
+            onScreenshot: { scope.pinned = true; root.readBrightness() }
+            onBattery: { scope.pinned = true; root.readBrightness() }
+            onCaffeine: if (root.idle) root.idle.setIdleEnabled(root.idle.stayAwake)
+            onDndToggle: if (root.notifications) root.notifications.setDoNotDisturb(!root.notifications.doNotDisturb)
           }
           Column {
-            anchors.fill: parent; anchors.margins: 12; spacing: 7
-            opacity: scope.pinned ? Math.max(0, Math.min(1, (surface.height - 120) / 100)) : 0
+            anchors.fill: parent; anchors.margins: 16; spacing: 8
+            opacity: scope.pinned ? Math.max(0, Math.min(1, (surface.height - 120) / 120)) : 0
             visible: opacity > 0; enabled: scope.pinned && opacity > 0.95
             Row {
-              spacing: 4
-              Repeater {
-                model: 5
-                MiniButton {
-                  required property int index
-                  label: String(index + 1)
-                  active: Hyprland.focusedMonitor && Hyprland.focusedMonitor.activeWorkspace && Hyprland.focusedMonitor.activeWorkspace.id === index + 1
-                  onClicked: { Hyprland.dispatch("hl.dsp.focus({ workspace = \"" + (index + 1) + "\" })"); scope.pinned = false }
-                }
-              }
-              MiniButton { label: "󰀻"; tip: "Omarchy menu"; onClicked: { scope.pinned = false; root.menu() } }
+              spacing: 6
+              Repeater { model: 5; MiniButton { required property int index; label: String(index + 1); active: Hyprland.focusedMonitor && Hyprland.focusedMonitor.activeWorkspace && Hyprland.focusedMonitor.activeWorkspace.id === index + 1; onClicked: { Hyprland.dispatch("hl.dsp.focus({ workspace = \"" + (index + 1) + "\" })"); scope.pinned = false } } }
+              Text { anchors.verticalCenter: parent.verticalCenter; text: clock.date.toLocaleDateString(Qt.locale(Commons.I18n.formatLocale), "dddd, MMMM d"); textFormat: Text.PlainText; color: root.ink; font.pixelSize: 12 }
+            }
+            Island.ControlCenter {
+              width: parent.width; active: scope.pinned
+              wifiOn: Networking.wifiEnabled; btOn: !!root.adapter && root.adapter.enabled
+              stayAwake: !!root.idle && root.idle.stayAwake; dnd: !!root.notifications && root.notifications.doNotDisturb
+              brightness: root.brightness; volume: root.sink && root.sink.audio ? root.sink.audio.volume : 0; muted: root.sink && root.sink.audio ? root.sink.audio.muted : false
+              accent: Commons.Color.accent; textColor: root.ink; subColor: Qt.alpha(root.ink, 0.6)
+              textFont: Commons.Style.font.family; glyphFont: Commons.Style.font.family
+              onToggleWifi: Networking.wifiEnabled = !Networking.wifiEnabled
+              onToggleBt: if (root.adapter) Quickshell.execDetached(["omarchy-bluetooth-power", root.adapter.enabled ? "off" : "on"])
+              onToggleCaffeine: if (root.idle) root.idle.setIdleEnabled(root.idle.stayAwake)
+              onToggleDnd: if (root.notifications) root.notifications.setDoNotDisturb(!root.notifications.doNotDisturb)
+              onSetBrightness: function(v) { root.setBrightness(v) }
+              onSetVolume: function(v) { if (root.sink && root.sink.audio) { root.sink.audio.muted = false; root.sink.audio.volume = v } }
             }
             Row {
-              spacing: 5
-              MiniButton { label: "󰖩"; tip: "Wi-Fi"; active: Networking.wifiEnabled; onClicked: Networking.wifiEnabled = !Networking.wifiEnabled }
-              MiniButton { label: "󰂯"; tip: "Bluetooth"; active: root.adapter && root.adapter.enabled; enabled: !!root.adapter; onClicked: Quickshell.execDetached(["omarchy-bluetooth-power", active ? "off" : "on"]) }
-              MiniButton { label: ""; tip: "Stay awake"; enabled: !!root.idle; active: root.idle && root.idle.stayAwake; onClicked: if (root.idle) root.idle.setIdleEnabled(active) }
-              MiniButton { label: "󰂛"; tip: "Do not disturb"; enabled: !!root.notifications; active: root.notifications && root.notifications.doNotDisturb; onClicked: if (root.notifications) root.notifications.setDoNotDisturb(!active) }
-              Text { anchors.verticalCenter: parent.verticalCenter; color: root.ink; textFormat: Text.PlainText; font.pixelSize: 12; text: root.battery && root.battery.ready ? (UPower.onBattery ? "󰁹 " : "󰂄 ") + Math.round(root.battery.percentage * 100) + "%" : "" }
+              spacing: 8
+              Island.BatteryIcon { anchors.verticalCenter: parent.verticalCenter; level: root.battery ? root.battery.percentage : 0; charging: !UPower.onBattery; tint: Commons.Color.accent; outline: root.ink; visible: !!root.battery && root.battery.ready }
+              Text { anchors.verticalCenter: parent.verticalCenter; text: root.battery && root.battery.ready ? Math.round(root.battery.percentage * 100) + "%" : ""; color: root.ink; font.pixelSize: 12; textFormat: Text.PlainText }
+              Repeater { model: SystemTray.items; delegate: Item { required property var modelData; width: 24; height: 24; IconImage { anchors.centerIn: parent; width: 18; height: 18; source: modelData.icon } MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton; onClicked: function(mouse) { if (modelData.menu && (mouse.button === Qt.RightButton || modelData.onlyMenu)) { scope.resetMenu(); scope.trayItem = modelData; scope.trayMenu = modelData.menu } else modelData.activate() } } } }
+              Island.BarGlyph { glyph: "󰀻"; color: root.ink; glyphFont: Commons.Style.font.family; onClicked: { scope.pinned = false; root.menu() } }
             }
-            Row { spacing: 6; Text { text: "󰕾"; color: root.ink; font.pixelSize: 16; anchors.verticalCenter: parent.verticalCenter } CompactSlider { width: 250; from: 0; to: 1; value: root.sink && root.sink.audio ? root.sink.audio.volume : 0; onMoved: if (root.sink && root.sink.audio) { root.sink.audio.muted = false; root.sink.audio.volume = value } } }
-            Row { spacing: 6; Text { text: "󰃠"; color: root.ink; font.pixelSize: 16; anchors.verticalCenter: parent.verticalCenter } CompactSlider { width: 250; from: 0.01; to: 1; value: root.brightness; onMoved: root.setBrightness(value) } }
-            Row { spacing: 6; Repeater { model: SystemTray.items; delegate: Item { required property var modelData; width: 24; height: 24; IconImage { anchors.centerIn: parent; width: 18; height: 18; source: modelData.icon } MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton; onClicked: function(mouse) { if (modelData.menu && (mouse.button === Qt.RightButton || modelData.onlyMenu)) { scope.resetMenu(); scope.trayItem = modelData; scope.trayMenu = modelData.menu } else modelData.activate() } } } } }
-            Text { text: clock.date.toLocaleDateString(Qt.locale(Commons.I18n.formatLocale), "dddd, MMMM d"); textFormat: Text.PlainText; color: root.ink; font.pixelSize: 12 }
-            ListView {
-              visible: !!scope.trayMenu; width: parent.width; height: 110; clip: true; model: scope.submenuStack.length ? scope.submenuStack[scope.submenuStack.length - 1].children : menuOpener.children
-              delegate: Text { required property var modelData; width: ListView.view.width; height: 22; text: String(modelData.text || ""); textFormat: Text.PlainText; color: root.ink; font.pixelSize: 12; elide: Text.ElideRight; MouseArea { anchors.fill: parent; enabled: modelData.enabled && !modelData.isSeparator; onClicked: { if (modelData.hasChildren) scope.enterMenu(modelData); else { modelData.triggered(); scope.resetMenu(); scope.pinned = false } } } }
-            }
+            ListView { visible: !!scope.trayMenu; width: parent.width; height: 100; clip: true; model: scope.submenuStack.length ? scope.submenuStack[scope.submenuStack.length - 1].children : menuOpener.children; delegate: Text { required property var modelData; width: ListView.view.width; height: 22; text: String(modelData.text || ""); textFormat: Text.PlainText; color: root.ink; font.pixelSize: 12; elide: Text.ElideRight; MouseArea { anchors.fill: parent; enabled: modelData.enabled && !modelData.isSeparator; onClicked: { if (modelData.hasChildren) scope.enterMenu(modelData); else { modelData.triggered(); scope.resetMenu(); scope.pinned = false } } } } }
           }
           Text { anchors.right: parent.right; anchors.rightMargin: 14; anchors.bottom: parent.bottom; anchors.bottomMargin: (38 - height) / 2; text: Qt.formatTime(clock.date, "h:mm AP"); textFormat: Text.PlainText; color: root.ink; font.pixelSize: 14; font.family: Commons.Style.font.family }
           MouseArea { anchors.right: parent.right; anchors.bottom: parent.bottom; width: 108; height: 38; enabled: !scope.pinned; onClicked: { scope.pinned = true; root.readBrightness(); Qt.callLater(function() { keyFocus.forceActiveFocus() }) } }

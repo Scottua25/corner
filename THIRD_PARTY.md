@@ -1,1 +1,1 @@
-`IslandBorder.qml` is copied from the modified [omarchy-island fork](https://github.com/Scottua25/omarchy-island), originally by Liukskywalkerr. Its MIT license and copyright notice are in `LICENSE.island`.
+`IslandBorder.qml` and the components under `island/` are copied or adapted from [Scottua25/omarchy-island](https://github.com/Scottua25/omarchy-island) at commit `2cf881b`, originally by Liukskywalkerr. Their MIT license and copyright notice are in `LICENSE.island`.
