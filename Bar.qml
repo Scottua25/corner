@@ -67,6 +67,7 @@ Item {
   IpcHandler {
     target: "corner.bar"
     function open(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.readBrightness() } }
+    function refreshWeather(): void { if (root.scopes.length) root.scopes[0].weather.refresh() }
     function calendar(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "calendar" } }
     function weather(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "weather" } }
     function audio(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "audio" } }
@@ -74,7 +75,7 @@ Item {
     function bluetooth(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "bluetooth" } }
     function network(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "network" } }
     function close(): void { for (let s of root.scopes) { s.closeAll() } }
-    function status(): string { return JSON.stringify({ screens: root.scopes.length, open: root.scopes.length ? root.scopes[0].pinned : false, view: root.scopes.length ? root.scopes[0].view : "", wifi: Networking.wifiEnabled, idleAvailable: !!root.idle, notificationsAvailable: !!root.notifications, sinkAvailable: !!root.sink, batteryAvailable: !!root.battery }) }
+    function status(): string { return JSON.stringify({ screens: root.scopes.length, open: root.scopes.length ? root.scopes[0].pinned : false, weatherUpdated: root.scopes.length ? root.scopes[0].weather.updatedAt : 0, weatherFetching: root.scopes.length ? root.scopes[0].weather.fetching : false, view: root.scopes.length ? root.scopes[0].view : "", wifi: Networking.wifiEnabled, idleAvailable: !!root.idle, notificationsAvailable: !!root.notifications, sinkAvailable: !!root.sink, batteryAvailable: !!root.battery }) }
   }
   SystemClock { id: clock; precision: SystemClock.Minutes }
   PwObjectTracker { objects: [root.sink] }
@@ -83,6 +84,7 @@ Item {
     delegate: Scope {
       id: scope
       required property var modelData
+      readonly property var weather: weatherView
       property bool pinned: false
       property bool hover: false
       readonly property bool awakeIndicator: !!root.idle && root.idle.stayAwake
@@ -182,13 +184,15 @@ Item {
               brightness: root.brightness; volume: root.sink && root.sink.audio ? root.sink.audio.volume : 0; muted: root.sink && root.sink.audio ? root.sink.audio.muted : false
               accent: Commons.Color.accent; textColor: root.ink; subColor: Qt.alpha(root.ink, 0.6)
               textFont: Commons.Style.font.family; glyphFont: Commons.Style.font.family
-              wifiAvailable: Networking.backend === NetworkBackendType.NetworkManager; btAvailable: !!root.adapter; idleAvailable: !!root.idle; dndAvailable: !!root.notifications
+              audioAvailable: !!root.sink && !!root.sink.audio; wifiAvailable: Networking.backend === NetworkBackendType.NetworkManager; btAvailable: !!root.adapter; idleAvailable: !!root.idle; dndAvailable: !!root.notifications
               batteryAvailable: !!root.battery && root.battery.ready && root.battery.isLaptopBattery
               batteryState: root.battery ? Math.round(root.battery.percentage * 100) + "% · " + (root.battery.state === UPowerDeviceState.Charging ? "Charging" : root.battery.state === UPowerDeviceState.FullyCharged ? "Charged" : UPower.onBattery ? "On battery" : "Plugged in") : ""
               powerProfile: powerView.activeProfile; bgForAccent: root.bg
               onManageWifi: scope.view = "network"
               onManageBt: scope.view = "bluetooth"
               onManagePower: scope.view = "power"
+              onManageAudio: scope.view = "audio"
+              onToggleMute: if (root.sink && root.sink.audio) root.sink.audio.muted = !root.sink.audio.muted
               onToggleWifi: Networking.wifiEnabled = !Networking.wifiEnabled
               onToggleBt: if (root.adapter) Quickshell.execDetached(["omarchy-bluetooth-power", root.adapter.enabled ? "off" : "on"])
               onToggleCaffeine: if (root.idle) root.idle.setIdleEnabled(root.idle.stayAwake)
@@ -197,17 +201,41 @@ Item {
               onSetBrightness: function(v) { root.setBrightness(v) }
               onSetVolume: function(v) { if (root.sink && root.sink.audio) { root.sink.audio.muted = false; root.sink.audio.volume = v } }
             }
-            Rectangle {
-              width: parent.width; height: 48; radius: 24; color: Qt.alpha(root.ink, calendarHover.containsMouse ? 0.15 : 0.08)
-              Text { anchors.left: parent.left; anchors.leftMargin: 14; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 28; elide: Text.ElideRight; text: "󰃭  Calendar · No event source connected"; textFormat: Text.PlainText; color: root.ink; font.pixelSize: 12 }
-              MouseArea { id: calendarHover; anchors.fill: parent; hoverEnabled: true; onClicked: scope.view = "calendar" }
-              Accessible.role: Accessible.Button; Accessible.name: "Open calendar"
-            }
-            Rectangle {
-              width: parent.width; height: 48; radius: 24; color: Qt.alpha(root.ink, weatherHover.containsMouse ? 0.15 : 0.08)
-              Text { anchors.left: parent.left; anchors.leftMargin: 14; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 28; elide: Text.ElideRight; text: (weatherView.label || "󰖐") + "  " + (weatherView.reportTempNum ? weatherView.reportTempNum + weatherView.tempUnit + "  " + weatherView.condition : "Weather unavailable") + (weatherView.todayRange ? "    " + weatherView.todayRange : ""); textFormat: Text.PlainText; color: root.ink; font.pixelSize: 12 }
-              MouseArea { id: weatherHover; anchors.fill: parent; hoverEnabled: true; onClicked: scope.view = "weather" }
-              Accessible.role: Accessible.Button; Accessible.name: "Open weather"
+            Row {
+              width: parent.width; spacing: 8
+              Rectangle {
+                width: (parent.width - parent.spacing) / 2; height: 96; radius: 16
+                color: Qt.alpha(root.ink, calendarHover.containsMouse ? 0.15 : 0.08)
+                MouseArea { id: calendarHover; anchors.fill: parent; hoverEnabled: true; onClicked: scope.view = "calendar" }
+                Rectangle { x: 12; y: 13; width: 40; height: 44; radius: 7; color: Qt.alpha(root.ink, 0.12)
+                  Rectangle { width: parent.width; height: 11; radius: 5; color: Commons.Color.accent }
+                  Text { anchors.centerIn: parent; anchors.verticalCenterOffset: 4; text: clock.date.toLocaleDateString(Qt.locale(Commons.I18n.formatLocale), "d"); textFormat: Text.PlainText; color: root.ink; font.bold: true; font.pixelSize: 17 }
+                }
+                Column { anchors.left: parent.left; anchors.leftMargin: 60; anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter; spacing: 4
+                  Text { width: parent.width; text: clock.date.toLocaleDateString(Qt.locale(Commons.I18n.formatLocale), "ddd, MMM d"); textFormat: Text.PlainText; color: root.ink; font.pixelSize: 13; font.bold: true; elide: Text.ElideRight }
+                  Text { width: parent.width; text: "No event source"; textFormat: Text.PlainText; color: Qt.alpha(root.ink, 0.65); font.pixelSize: 10; elide: Text.ElideRight }
+                }
+                Accessible.role: Accessible.Button; Accessible.name: "Open calendar"
+              }
+              Rectangle {
+                id: weatherCard
+                width: (parent.width - parent.spacing) / 2; height: 96; radius: 16
+                color: Qt.alpha(root.ink, weatherHover.containsMouse ? 0.15 : 0.08)
+                MouseArea { id: weatherHover; anchors.fill: parent; hoverEnabled: true; onClicked: scope.view = "weather" }
+                Text { x: 12; y: 14; text: weatherView.label || "󰖐"; textFormat: Text.PlainText; color: Commons.Color.accent; font.family: Commons.Style.font.family; font.pixelSize: 25 }
+                Column { anchors.left: parent.left; anchors.leftMargin: 48; anchors.right: parent.right; anchors.rightMargin: 30; anchors.top: parent.top; anchors.topMargin: 12; spacing: 2
+                  Text { width: parent.width; text: weatherView.reportTempNum ? weatherView.reportTempNum + weatherView.tempUnit : "—"; textFormat: Text.PlainText; color: root.ink; font.pixelSize: 17; font.bold: true; elide: Text.ElideRight }
+                  Text { width: parent.width; text: weatherView.condition; textFormat: Text.PlainText; color: root.ink; font.pixelSize: 10; elide: Text.ElideRight }
+                  Text { width: parent.width; text: weatherView.todayRange; textFormat: Text.PlainText; color: Qt.alpha(root.ink, 0.7); font.pixelSize: 10; elide: Text.ElideRight }
+                }
+                Text { anchors.left: parent.left; anchors.leftMargin: 12; anchors.bottom: parent.bottom; anchors.bottomMargin: 6; text: weatherView.updatedLabel; textFormat: Text.PlainText; color: Qt.alpha(root.ink, 0.55); font.pixelSize: 9 }
+                Text { id: refreshIcon; anchors.right: parent.right; anchors.rightMargin: 10; anchors.top: parent.top; anchors.topMargin: 7; text: "󰑐"; textFormat: Text.PlainText; color: root.ink; font.family: Commons.Style.font.family; font.pixelSize: 15
+                  RotationAnimation on rotation { running: weatherView.fetching && Commons.Style.duration(1000) > 0; loops: Animation.Infinite; from: 0; to: 360; duration: 1000 }
+                  MouseArea { anchors.fill: parent; anchors.margins: -5; onClicked: weatherView.refresh() }
+                  Accessible.role: Accessible.Button; Accessible.name: "Refresh weather"
+                }
+                Accessible.role: Accessible.Button; Accessible.name: "Open weather"
+              }
             }
             Row {
               spacing: 8
@@ -253,9 +281,15 @@ Item {
               id: weatherView; width: parent.width; height: parent.height - 44; bar: networkBar
               viewActive: scope.pinned && scope.view === "weather"
               cornerLocation: root.preferences.weatherLocation
+              cornerProvider: root.preferences.weatherProvider
               settings: ({ unit: root.preferences.weatherUnits === "system" ? "" : root.preferences.weatherUnits, refreshMinutes: root.preferences.weatherRefreshMinutes })
               onBackRequested: scope.closeAll()
-              readonly property string condition: { let c = current; return c && c.weatherDesc && c.weatherDesc[0] ? String(c.weatherDesc[0].value || "Current conditions") : "Current conditions" }
+              readonly property string condition: {
+                let c = current; if (c && c.weatherDesc && c.weatherDesc[0]) return String(c.weatherDesc[0].value || "Current conditions");
+                if (!c || c.openMeteoWeatherCode === undefined) return "Current conditions";
+                let n = Number(c.openMeteoWeatherCode);
+                if (n === 0) return "Clear"; if (n <= 3) return "Cloudy"; if (n <= 48) return "Fog"; if (n <= 67) return "Rain"; if (n <= 77) return "Snow"; if (n <= 82) return "Showers"; if (n <= 86) return "Snow showers"; return "Thunderstorms";
+              }
               readonly property string todayRange: {
                 let daily = dailyForecastReport && dailyForecastReport.daily;
                 if (daily && daily.temperature_2m_max && daily.temperature_2m_min) {
@@ -308,10 +342,11 @@ Item {
           }
           Text {
             id: dashboardDate
-            anchors.right: parent.right; anchors.rightMargin: scope.idleWidth + 8
+            anchors.right: parent.right; anchors.rightMargin: 14 + heroClock.implicitWidth * (14 / 30) + 24
             anchors.bottom: parent.bottom; anchors.bottomMargin: 12
-            text: clock.date.toLocaleDateString(Qt.locale(Commons.I18n.formatLocale), "ddd, MMM d")
+            text: clock.date.toLocaleDateString(Qt.locale(Commons.I18n.formatLocale), root.preferences.dateFormat)
             textFormat: Text.PlainText; color: root.ink; font.pixelSize: 12
+            width: Math.min(implicitWidth, Math.max(0, surface.width - scope.idleWidth - 48)); elide: Text.ElideLeft; horizontalAlignment: Text.AlignRight
             visible: scope.pinned && scope.view === "dashboard"
             MouseArea { anchors.fill: parent; onClicked: scope.view = "calendar" }
             Accessible.role: Accessible.Button; Accessible.name: "Open calendar, " + text

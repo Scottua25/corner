@@ -15,6 +15,7 @@ Column {
   property string wifiName: ""
   property bool idleAvailable: true
   property bool dndAvailable: true
+  property bool audioAvailable: false
   property bool wifiAvailable: true
   property bool btAvailable: true
   property bool batteryAvailable: false
@@ -47,6 +48,8 @@ Column {
   signal manageWifi()
   signal manageBt()
   signal managePower()
+  signal manageAudio()
+  signal toggleMute()
   signal toggleWifi()
   signal toggleBt()
   signal toggleCaffeine()
@@ -72,7 +75,8 @@ Column {
         { glyph: cc.btOn ? "󰂯" : "󰂲", title: "Bluetooth", sub: cc.btOn ? (cc.btDevice || I18n.t("on")) : I18n.t("off"), on: cc.btOn, available: cc.btAvailable, act: "bt" },
         { glyph: "󰅶", title: I18n.t("caffeine"), sub: cc.stayAwake ? I18n.t("caffeineOn") : I18n.t("off"), on: cc.stayAwake, available: cc.idleAvailable, act: "caffeine" },
         { glyph: "󰂛", title: I18n.t("dnd"), sub: cc.dnd ? I18n.t("active") : I18n.t("off"), on: cc.dnd, available: cc.dndAvailable, act: "dnd" },
-        { glyph: "󰁹", title: "Battery", sub: cc.batteryState + (cc.powerProfile ? " · " + cc.powerProfile : ""), on: false, available: cc.batteryAvailable, act: "power" }
+        { glyph: "󰁹", title: "Battery", sub: cc.batteryState + (cc.powerProfile ? " · " + cc.powerProfile : ""), on: false, available: cc.batteryAvailable, act: "power" },
+        { glyph: cc.muted ? "󰖁" : "󰕾", title: "Audio", sub: cc.muted ? "Muted" : Math.round(cc.volume * 100) + "%", on: !cc.muted, available: cc.audioAvailable, act: "audio" }
       ].filter(function(item) { return item.act !== "power" || cc.batteryAvailable })
       Rectangle {
         id: pill
@@ -85,6 +89,7 @@ Column {
           else if (modelData.act === "bt") cc.toggleBt()
           else if (modelData.act === "caffeine") cc.toggleCaffeine()
           else if (modelData.act === "dnd") cc.toggleDnd()
+          else if (modelData.act === "audio") cc.toggleMute()
           else cc.managePower()
         }
         MouseArea {
@@ -92,6 +97,7 @@ Column {
           onClicked: {
             if (pill.modelData.act === "wifi") cc.manageWifi()
             else if (pill.modelData.act === "bt") cc.manageBt()
+            else if (pill.modelData.act === "audio") cc.manageAudio()
             else pill.action()
           }
         }

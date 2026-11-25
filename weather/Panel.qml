@@ -13,6 +13,45 @@ Panel {
   readonly property real preferredContentHeight: keyCatcher.implicitHeight
   property bool viewActive: false
   property string cornerLocation: ""
+  readonly property string cacheKey: cornerLocation || JSON.stringify({name: String(savedLocation.name || ""), latitude: savedLocation.latitude, longitude: savedLocation.longitude})
+  property string cornerProvider: "default"
+  readonly property string cacheProvider: "wttr.in+open-meteo|" + cornerProvider
+  property double updatedAt: 0
+  property bool lastFailure: false
+  property int nextRefreshDelay: 1800000
+  property double nowMs: Date.now()
+  readonly property bool fetching: forecastProc.running || dailyForecastProc.running || locationProc.running
+  readonly property bool stale: updatedAt > 0 && (lastFailure || nowMs - updatedAt >= refreshMinutes * 60000)
+  readonly property string updatedLabel: updatedAt ? (stale ? "Stale · " : "Updated ") + Qt.formatTime(new Date(updatedAt), "h:mm AP") : "Not updated"
+  Timer { interval: 60000; repeat: true; running: true; onTriggered: root.nowMs = Date.now() }
+  Process { id: cacheDirectory; command: ["mkdir", "-p", root.cacheDir]; running: true; onExited: cacheFile.reload() }
+  readonly property string cacheDir: (Quickshell.env("XDG_CACHE_HOME") || Quickshell.env("HOME") + "/.cache") + "/omarchy-corner"
+  FileView {
+    id: cacheFile
+    path: root.cacheDir + "/weather.json"; printErrors: false
+    onLoaded: {
+      try {
+        let raw = text(); if (raw.length > 1500000) return;
+        let c = JSON.parse(raw);
+        if (c.version !== 1 || c.provider !== root.cacheProvider || c.location !== root.cacheKey || !Number.isFinite(c.updatedAt) || c.updatedAt <= 0 || c.updatedAt > Date.now() + 300000) return;
+        if (c.report && typeof c.report === "object") root.report = c.report;
+        if (c.daily && typeof c.daily === "object") root.dailyForecastReport = c.daily;
+        root.updatedAt = c.updatedAt; root.nowMs = Date.now();
+        root.label = Model.currentIcon(root.current, root.label)
+      } catch(e) { console.warn("corner: invalid weather cache") }
+    }
+  }
+  function saveCache() {
+    if (!report && !dailyForecastReport) return
+    cacheFile.setText(JSON.stringify({ version: 1, provider: cacheProvider, location: cacheKey, updatedAt: updatedAt, report: report, daily: dailyForecastReport }))
+  }
+  function acceptWeather() {
+    updatedAt = Date.now(); nowMs = updatedAt; lastFailure = false
+    saveCache(); nextRefreshDelay = refreshMinutes * 60000; refreshTimer.restart()
+  }
+  function invalidateCache() { report = null; dailyForecastReport = null; updatedAt = 0; lastFailure = false; if (cacheFile) cacheFile.reload() }
+  onCacheKeyChanged: invalidateCache()
+  onCacheProviderChanged: { invalidateCache(); startupRefresh.restart() }
   property var savedLocation: ({ name: "", latitude: null, longitude: null })
   function applyLocation() { configuredLocationState = cornerLocation ? {name: cornerLocation, latitude: null, longitude: null} : savedLocation }
   onCornerLocationChanged: applyLocation()
@@ -92,7 +131,7 @@ Panel {
   property var detectedLocationState: ({ name: "", latitude: null, longitude: null })
   property bool detectingLocation: false
   readonly property bool autoLocation: Model.isAutoLocation(configuredLocationState)
-  onAutoLocationChanged: if (autoLocation) detectLocation()
+  // Location detection is scheduled after the cache has loaded.
 
   // The query is the wttr.in path segment (coordinates when known, else the
   // encoded name); empty means wttr.in's own IP auto-detect, used only when
@@ -109,7 +148,7 @@ Panel {
     dailyForecastRetries = 0
     forecastProc.running = false
     dailyForecastProc.running = false
-    Qt.callLater(refresh)
+    startupRefresh.restart()
   }
 
   property FileView locationFile: FileView {
@@ -159,7 +198,7 @@ Panel {
   readonly property bool useImperial: Model.shouldUseImperial(setting("unit", ""), Qt.locale().name, reportCountry)
 
   // Auto-refresh interval in minutes; clamped to a sane minimum.
-  readonly property int refreshMinutes: Math.max(1, parseInt(setting("refreshMinutes", 15), 10) || 15)
+  readonly property int refreshMinutes: Math.max(5, parseInt(setting("refreshMinutes", 30), 10) || 30)
 
   readonly property string reportLocation:  configuredLocation || (autoLocation ? detectedLocationState.name : "") || (areaInfo && areaInfo.areaName && areaInfo.areaName[0] ? areaInfo.areaName[0].value : "")
   readonly property string reportTempNum:   current ? displayNumber(useImperial ? current.temp_F : current.temp_C) : ""
@@ -175,6 +214,8 @@ Panel {
   }
 
   function refresh() {
+    if (fetching) return
+    forecastRetryTimer.stop(); dailyForecastRetryTimer.stop()
     // Each full refresh cycle gets a fresh retry budget, so an earlier
     // exhausted round (e.g. waking with the network still down) doesn't
     // starve retries for the rest of the session.
@@ -388,6 +429,7 @@ Panel {
         try {
           var parsed = JSON.parse(raw)
           root.report = parsed
+          root.acceptWeather()
           if (!root.hasConfiguredCoordinates)
             root.label = Model.provisionalCurrentIcon(parsed.current_condition && parsed.current_condition[0], root.label)
           root.forecastRetries = 0
@@ -409,6 +451,7 @@ Panel {
   // wttr.in can be slow or flaky, especially for a location it hasn't
   // cached yet. Retry a few times before leaving it to the refresh timer.
   function scheduleForecastRetry() {
+    lastFailure = true; nowMs = Date.now()
     if (forecastRetries >= 3) return
     forecastRetries++
     forecastRetryTimer.restart()
@@ -416,7 +459,7 @@ Panel {
 
   Timer {
     id: forecastRetryTimer
-    interval: 2500
+    interval: Math.min(600000, 60000 * Math.pow(2, Math.max(0, root.forecastRetries - 1)))
     onTriggered: if (!forecastProc.running) forecastProc.running = true
   }
 
@@ -424,6 +467,7 @@ Panel {
   // bar icon, so a dropped response (e.g. waking before the network is back)
   // must retry rather than wait out the refresh timer with a stale icon.
   function scheduleDailyForecastRetry() {
+    lastFailure = true; nowMs = Date.now()
     if (dailyForecastRetries >= 3) return
     dailyForecastRetries++
     dailyForecastRetryTimer.restart()
@@ -431,7 +475,7 @@ Panel {
 
   Timer {
     id: dailyForecastRetryTimer
-    interval: 2500
+    interval: Math.min(600000, 60000 * Math.pow(2, Math.max(0, root.dailyForecastRetries - 1)))
     onTriggered: root.refreshDailyForecast(null)
   }
 
@@ -449,6 +493,7 @@ Panel {
           var parsed = JSON.parse(raw)
           var parsedCurrent = Model.openMeteoCurrentCondition(parsed)
           root.dailyForecastReport = parsed
+          root.acceptWeather()
           root.label = Model.currentIcon(parsedCurrent, root.label)
           root.dailyForecastRetries = 0
           if (Model.weatherResponseCompletesSave(root.hasConfiguredCoordinates, "open-meteo"))
@@ -521,15 +566,18 @@ Panel {
   }
 
   Timer {
-    id: refreshTimer
-    interval: root.refreshMinutes * 60 * 1000
-    running: true
-    repeat: true
-    triggeredOnStart: true
+    id: startupRefresh; interval: 1500; running: true
     onTriggered: {
-      if (root.autoLocation) root.detectLocation()
-      root.refresh()
+      if (root.updatedAt && Date.now() - root.updatedAt < root.refreshMinutes * 60000) { root.nextRefreshDelay = Math.max(1000, root.refreshMinutes * 60000 - (Date.now() - root.updatedAt)); refreshTimer.restart() }
+      else if (root.autoLocation && !root.detectedLocationState.name) root.detectLocation()
+      else root.refresh()
     }
+  }
+  Timer {
+    id: refreshTimer
+    interval: root.nextRefreshDelay
+    repeat: false
+    onTriggered: root.refresh()
   }
 
   Item {
