@@ -17,6 +17,7 @@ import "network" as Network
 import "bluetooth" as BluetoothPanel
 import "power" as PowerPanel
 import "audio" as AudioPanel
+import "weather" as WeatherPanel
 import "Settings.js" as Settings
 
 Item {
@@ -65,6 +66,7 @@ Item {
   IpcHandler {
     target: "corner.bar"
     function open(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.readBrightness() } }
+    function weather(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "weather" } }
     function audio(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "audio" } }
     function power(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "power" } }
     function bluetooth(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "bluetooth" } }
@@ -87,7 +89,7 @@ Item {
       readonly property bool batteryIndicator: !!root.battery && root.battery.ready && root.battery.isLaptopBattery && (root.battery.state === UPowerDeviceState.Charging || (UPower.onBattery && root.battery.percentage <= 0.2))
       readonly property int indicatorCount: (awakeIndicator ? 1 : 0) + (dndIndicator ? 1 : 0) + (muteIndicator ? 1 : 0) + (batteryIndicator ? 1 : 0)
       readonly property real idleWidth: Math.ceil(heroClock.implicitWidth * (14 / 30)) + 24
-      readonly property real toolHeight: view === "network" ? networkView.preferredContentHeight : view === "bluetooth" ? bluetoothView.preferredContentHeight : view === "power" ? powerView.preferredContentHeight : audioView.preferredContentHeight
+      readonly property real toolHeight: view === "network" ? networkView.preferredContentHeight : view === "bluetooth" ? bluetoothView.preferredContentHeight : view === "power" ? powerView.preferredContentHeight : view === "weather" ? weatherView.preferredContentHeight : audioView.preferredContentHeight
       property string view: "dashboard"
       function closeAll() { pinned = false; view = "dashboard"; resetMenu() }
       Component.onCompleted: root.scopes = root.scopes.concat([scope])
@@ -194,6 +196,12 @@ Item {
               onSetBrightness: function(v) { root.setBrightness(v) }
               onSetVolume: function(v) { if (root.sink && root.sink.audio) { root.sink.audio.muted = false; root.sink.audio.volume = v } }
             }
+            Rectangle {
+              width: parent.width; height: 48; radius: 24; color: Qt.alpha(root.ink, weatherHover.containsMouse ? 0.15 : 0.08)
+              Text { anchors.left: parent.left; anchors.leftMargin: 14; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 28; elide: Text.ElideRight; text: (weatherView.label || "󰖐") + "  " + (weatherView.reportTempNum ? weatherView.reportTempNum + weatherView.tempUnit + "  " + weatherView.condition : "Weather unavailable") + (weatherView.todayRange ? "    " + weatherView.todayRange : ""); textFormat: Text.PlainText; color: root.ink; font.pixelSize: 12 }
+              MouseArea { id: weatherHover; anchors.fill: parent; hoverEnabled: true; onClicked: scope.view = "weather" }
+              Accessible.role: Accessible.Button; Accessible.name: "Open weather"
+            }
             Row {
               spacing: 8
               Repeater { model: SystemTray.items; delegate: Item { required property var modelData; width: 24; height: 24; IconImage { anchors.centerIn: parent; width: 18; height: 18; source: modelData.icon } MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton; onClicked: function(mouse) { if (modelData.menu && (mouse.button === Qt.RightButton || modelData.onlyMenu)) { scope.resetMenu(); scope.trayItem = modelData; scope.trayMenu = modelData.menu } else modelData.activate() } } } }
@@ -229,6 +237,28 @@ Item {
             visible: scope.pinned && scope.view === "audio"
             MiniButton { label: "‹"; tip: "Back to dashboard"; onClicked: scope.view = "dashboard" }
             AudioPanel.Panel { id: audioView; width: parent.width; height: parent.height - 44; viewActive: scope.pinned && scope.view === "audio"; bar: networkBar; onBackRequested: scope.closeAll() }
+          }
+          Column {
+            anchors.fill: parent; anchors.margins: 16; spacing: 8
+            visible: scope.pinned && scope.view === "weather"
+            MiniButton { label: "‹"; tip: "Back to dashboard"; onClicked: scope.view = "dashboard" }
+            WeatherPanel.Panel {
+              id: weatherView; width: parent.width; height: parent.height - 44; bar: networkBar
+              viewActive: scope.pinned && scope.view === "weather"
+              cornerLocation: root.preferences.weatherLocation
+              settings: ({ unit: root.preferences.weatherUnits === "system" ? "" : root.preferences.weatherUnits, refreshMinutes: root.preferences.weatherRefreshMinutes })
+              onBackRequested: scope.closeAll()
+              readonly property string condition: { let c = current; return c && c.weatherDesc && c.weatherDesc[0] ? String(c.weatherDesc[0].value || "Current conditions") : "Current conditions" }
+              readonly property string todayRange: {
+                let daily = dailyForecastReport && dailyForecastReport.daily;
+                if (daily && daily.temperature_2m_max && daily.temperature_2m_min) {
+                  let hi = daily.temperature_2m_max[0], lo = daily.temperature_2m_min[0];
+                  if (hi !== undefined && lo !== undefined) return "H " + formatTemp(useImperial ? celsiusToFahrenheit(hi) : hi) + "  L " + formatTemp(useImperial ? celsiusToFahrenheit(lo) : lo);
+                }
+                let day = report && report.weather && report.weather[0];
+                return day ? "H " + bareTempForDay(day, "max") + "  L " + bareTempForDay(day, "min") : "";
+              }
+            }
           }
           QtObject {
             id: networkBar

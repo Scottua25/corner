@@ -17,6 +17,7 @@ function normalize(raw) {
     calendarSource: string(cal.source, "default", 80),
     weatherProvider: string(weather.provider, "default", 80), weatherLocation: string(weather.location, "", 160),
     weatherUnits: oneOf(weather.units, ["system", "metric", "imperial"], "system"),
+    weatherRefreshMinutes: Number.isInteger(Number(weather.refreshMinutes)) && Number(weather.refreshMinutes) >= 5 && Number(weather.refreshMinutes) <= 1440 ? Number(weather.refreshMinutes) : 15,
     persistentIndicators: typeof indicators.persistent === "boolean" ? indicators.persistent : true,
     contextualIndicators: typeof indicators.contextual === "boolean" ? indicators.contextual : true,
     animations: oneOf(v.animations, ["system", "off"], "system")
