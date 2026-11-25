@@ -103,7 +103,8 @@ Item {
           MouseArea { anchors.fill: parent; enabled: scope.pinned }
           HoverHandler { id: pillHover; onHoveredChanged: { if (hovered) { hoverTransfer.stop(); scope.hover = true } else hoverTransfer.restart() } }
           Island.QuickActions {
-            anchors.left: parent.left; anchors.leftMargin: 12; anchors.bottom: parent.bottom; anchors.bottomMargin: 8
+            id: quickActions
+            anchors.right: parent.right; anchors.rightMargin: 12; anchors.bottom: parent.bottom; anchors.bottomMargin: 8
             cornerPosition: "bottom-right"; clockHidden: true; timeText: Qt.formatTime(clock.date, "h:mm AP")
             pct: root.battery ? root.battery.percentage : 0; hasBattery: !!root.battery && root.battery.ready
             charging: !UPower.onBattery; stayAwake: !!root.idle && root.idle.stayAwake; dnd: !!root.notifications && root.notifications.doNotDisturb
@@ -148,7 +149,22 @@ Item {
             }
             ListView { visible: !!scope.trayMenu; width: parent.width; height: 100; clip: true; model: scope.submenuStack.length ? scope.submenuStack[scope.submenuStack.length - 1].children : menuOpener.children; delegate: Text { required property var modelData; width: ListView.view.width; height: 22; text: String(modelData.text || ""); textFormat: Text.PlainText; color: root.ink; font.pixelSize: 12; elide: Text.ElideRight; MouseArea { anchors.fill: parent; enabled: modelData.enabled && !modelData.isSeparator; onClicked: { if (modelData.hasChildren) scope.enterMenu(modelData); else { modelData.triggered(); scope.resetMenu(); scope.pinned = false } } } } }
           }
-          Text { anchors.right: parent.right; anchors.rightMargin: 14; anchors.bottom: parent.bottom; anchors.bottomMargin: (38 - height) / 2; text: Qt.formatTime(clock.date, "h:mm AP"); textFormat: Text.PlainText; color: root.ink; font.pixelSize: 14; font.family: Commons.Style.font.family }
+          Text {
+            id: heroClock
+            text: Qt.formatTime(clock.date, "h:mm AP"); textFormat: Text.PlainText
+            color: root.ink; font.family: Commons.Style.font.family
+            font.pixelSize: 30; font.weight: Font.Bold; font.features: { "tnum": 1 }
+            transformOrigin: Item.TopLeft
+            property real factor: scope.hover && !scope.pinned ? 20 / 30 : 14 / 30
+            property real rightOffset: scope.hover && !scope.pinned ? 12 + quickActions.width - quickActions.clockX - quickActions.clockW : 14
+            property real bottomOffset: scope.hover && !scope.pinned ? 8 + (44 - height * factor) / 2 : (38 - height * factor) / 2
+            Behavior on factor { NumberAnimation { duration: Commons.Style.duration(220); easing.type: Easing.OutCubic } }
+            Behavior on rightOffset { NumberAnimation { duration: Commons.Style.duration(220); easing.type: Easing.OutCubic } }
+            Behavior on bottomOffset { NumberAnimation { duration: Commons.Style.duration(220); easing.type: Easing.OutCubic } }
+            scale: factor
+            x: surface.width - rightOffset - width * factor
+            y: surface.height - bottomOffset - height * factor
+          }
           MouseArea { anchors.right: parent.right; anchors.bottom: parent.bottom; width: 108; height: 38; enabled: !scope.pinned; onClicked: { scope.pinned = true; root.readBrightness(); Qt.callLater(function() { keyFocus.forceActiveFocus() }) } }
         }
         Item { id: keyFocus; focus: true; Keys.onEscapePressed: { if (scope.trayMenu) scope.backMenu(); else scope.pinned = false } }
