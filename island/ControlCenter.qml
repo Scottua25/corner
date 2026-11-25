@@ -127,8 +127,8 @@ Column {
     signal moved(real v)
     signal iconClicked()
     width: parent ? parent.width : 300
-    height: 44
-    radius: 22
+    height: 28
+    radius: 14
     color: Qt.alpha(cc.textColor, 0.09)
     clip: true
     Rectangle {
