@@ -107,7 +107,7 @@ Item {
       function backMenu() { if (!submenuStack.length) { resetMenu(); return } let stack = submenuStack.slice(); let opener = stack.pop(); submenuStack = stack; opener.destroy() }
       Component { id: submenuComponent; QsMenuOpener {} }
       QsMenuOpener { id: menuOpener; menu: scope.trayMenu }
-      Timer { id: hoverTransfer; interval: 180; onTriggered: if (!pillHover.hovered) scope.hover = false }
+      Timer { id: hoverTransfer; interval: 180; onTriggered: if (!pillHover.hovered && !clockHit.containsMouse) scope.hover = false }
       PanelWindow {
         id: win
         screen: scope.modelData
@@ -133,7 +133,8 @@ Item {
           Behavior on height { NumberAnimation { duration: Commons.Style.duration(220); easing.type: Easing.OutCubic } }
           IslandBorder { position: "bottom-right"; borderWidth: root.borderWidth; rounding: Commons.Style.cornerRadius; colors: root.borderColors; angle: root.borderAngle }
           MouseArea { anchors.fill: parent; enabled: scope.pinned }
-          HoverHandler { id: pillHover; onHoveredChanged: { if (hovered) { hoverTransfer.stop(); scope.hover = true } else hoverTransfer.restart() } }
+          // The whole capsule retains hover once expanded, but cannot start it.
+          HoverHandler { id: pillHover; enabled: scope.hover && !scope.pinned; onHoveredChanged: { if (hovered) hoverTransfer.stop(); else if (scope.hover && !scope.pinned) hoverTransfer.restart() } }
           Row {
             anchors.right: parent.right; anchors.rightMargin: scope.idleWidth
             anchors.bottom: parent.bottom; anchors.bottomMargin: (scope.idleHeight - height) / 2
@@ -352,7 +353,15 @@ Item {
             MouseArea { anchors.fill: parent; onClicked: scope.view = "calendar" }
             Accessible.role: Accessible.Button; Accessible.name: "Open calendar, " + text
           }
-          MouseArea { anchors.right: parent.right; anchors.bottom: parent.bottom; width: scope.idleWidth; height: scope.idleHeight; enabled: !scope.pinned; onClicked: { scope.pinned = true; root.readBrightness(); Qt.callLater(function() { keyFocus.forceActiveFocus() }) } }
+          MouseArea {
+            id: clockHit
+            anchors.right: parent.right; anchors.bottom: parent.bottom
+            width: scope.idleWidth; height: scope.idleHeight; enabled: !scope.pinned
+            hoverEnabled: true
+            onEntered: { hoverTransfer.stop(); scope.hover = true }
+            onExited: if (scope.hover) hoverTransfer.restart()
+            onClicked: { scope.pinned = true; root.readBrightness(); Qt.callLater(function() { keyFocus.forceActiveFocus() }) }
+          }
         }
         Item { id: keyFocus; focus: true; Keys.onEscapePressed: { if (scope.trayMenu) scope.backMenu(); else scope.closeAll() } }
         Connections { target: scope; function onPinnedChanged() { if (scope.pinned) { powerView.refresh(); Qt.callLater(function() { keyFocus.forceActiveFocus() }) } } }
