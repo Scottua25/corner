@@ -152,7 +152,7 @@ Panel {
     if (volumeSinkName === String(sink.name)) return sink
     for (var i = 0; i < nodes.length; i++) {
       var n = nodes[i]
-      if (n && n.isSink && !n.isStream && String(n.name) === volumeSinkName && n.audio)
+      if (n && n.isSink && !n.isStream && String(n.name) === volumeSinkName)
         return n
     }
     return sink
@@ -161,7 +161,9 @@ Panel {
   // Re-resolve whenever the selected output changes, and when nodes or links
   // come and go: a tuning being applied or removed underneath us, or a DSP sink
   // rerouted to another output, shows up as exactly that.
-  onSinkChanged: resolveVolumeSink()
+  // Defer the resolver: binding the PipeWire node can synchronously emit
+  // sink changes while volumeSink is still being evaluated.
+  onSinkChanged: volumeSinkResolveTimer.restart()
   onNodesChanged: volumeSinkResolveTimer.restart()
 
   Connections {
