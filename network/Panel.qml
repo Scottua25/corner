@@ -13,6 +13,7 @@ Panel {
   id: root
   moduleName: "omarchy.network"
   ipcTarget: ""
+  readonly property real preferredContentHeight: keyCatcher.implicitHeight
   property bool viewActive: false
   signal backRequested()
   onViewActiveChanged: { if (viewActive) controller.show(); else { controller.hide(); cancelPasswordPrompt() } }

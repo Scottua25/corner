@@ -76,7 +76,10 @@ Item {
       readonly property bool awakeIndicator: !!root.idle && root.idle.stayAwake
       readonly property bool dndIndicator: !!root.notifications && root.notifications.doNotDisturb
       readonly property bool muteIndicator: !!root.sink && !!root.sink.audio && root.sink.audio.muted
-      readonly property int indicatorCount: (awakeIndicator ? 1 : 0) + (dndIndicator ? 1 : 0) + (muteIndicator ? 1 : 0)
+      readonly property bool batteryIndicator: !!root.battery && root.battery.ready && root.battery.isLaptopBattery && (root.battery.state === UPowerDeviceState.Charging || (UPower.onBattery && root.battery.percentage <= 0.2))
+      readonly property int indicatorCount: (awakeIndicator ? 1 : 0) + (dndIndicator ? 1 : 0) + (muteIndicator ? 1 : 0) + (batteryIndicator ? 1 : 0)
+      readonly property real idleWidth: Math.ceil(heroClock.implicitWidth * (14 / 30)) + 24
+      readonly property real toolHeight: view === "network" ? networkView.preferredContentHeight : view === "bluetooth" ? bluetoothView.preferredContentHeight : view === "power" ? powerView.preferredContentHeight : audioView.preferredContentHeight
       property string view: "dashboard"
       function closeAll() { pinned = false; view = "dashboard"; resetMenu() }
       Component.onCompleted: root.scopes = root.scopes.concat([scope])
@@ -106,8 +109,8 @@ Item {
         Rectangle {
           id: surface
           anchors.right: parent.right; anchors.bottom: parent.bottom
-          width: scope.pinned ? (scope.view !== "dashboard" ? Math.min(win.width, 480) : Math.min(win.width, 440)) : scope.hover ? 350 + (scope.muteIndicator ? 26 : 0) : 112 + scope.indicatorCount * 26
-          height: scope.pinned ? (scope.view !== "dashboard" ? Math.min(win.height, 700) : scope.trayMenu ? 490 : 370) : scope.hover ? 60 : 38
+          width: scope.pinned ? (scope.view !== "dashboard" ? Math.min(win.width, 480) : Math.min(win.width, 440)) : scope.hover ? 350 + (scope.muteIndicator ? 26 : 0) : scope.idleWidth + scope.indicatorCount * 26
+          height: scope.pinned ? (scope.view !== "dashboard" ? Math.min(win.height, Math.max(160, scope.toolHeight + 76)) : Math.min(win.height, scope.trayMenu ? 490 : 370)) : scope.hover ? 60 : 38
           topLeftRadius: Math.min(Commons.Style.cornerRadius, height / 2)
           topRightRadius: 0; bottomLeftRadius: 0; bottomRightRadius: 0
           color: root.bg; clip: true
@@ -117,12 +120,13 @@ Item {
           MouseArea { anchors.fill: parent; enabled: scope.pinned }
           HoverHandler { id: pillHover; onHoveredChanged: { if (hovered) { hoverTransfer.stop(); scope.hover = true } else hoverTransfer.restart() } }
           Row {
-            anchors.right: parent.right; anchors.rightMargin: 108
+            anchors.right: parent.right; anchors.rightMargin: scope.idleWidth
             anchors.bottom: parent.bottom; anchors.bottomMargin: 7
             spacing: 2
             opacity: scope.hover || scope.pinned ? 0 : 1
             visible: opacity > 0; enabled: !scope.hover && !scope.pinned
             Behavior on opacity { NumberAnimation { duration: Commons.Style.duration(120) } }
+            Island.BarGlyph { visible: scope.batteryIndicator; width: visible ? 24 : 0; glyph: root.battery && root.battery.state === UPowerDeviceState.Charging ? "󰂄" : "󰂎"; color: root.battery && UPower.onBattery ? Commons.Color.urgent : Commons.Color.accent; glyphFont: Commons.Style.font.family; Accessible.role: Accessible.Button; Accessible.name: "Open power management"; onClicked: { scope.pinned = true; scope.view = "power" } }
             Island.BarGlyph { visible: scope.awakeIndicator; width: visible ? 24 : 0; glyph: "󰅶"; color: Commons.Color.accent; glyphFont: Commons.Style.font.family; Accessible.role: Accessible.Button; Accessible.name: "Disable stay awake"; onClicked: if (root.idle) root.idle.setIdleEnabled(true) }
             Island.BarGlyph { visible: scope.dndIndicator; width: visible ? 24 : 0; glyph: "󰂛"; color: Commons.Color.accent; glyphFont: Commons.Style.font.family; Accessible.role: Accessible.Button; Accessible.name: "Disable do not disturb"; onClicked: if (root.notifications) root.notifications.setDoNotDisturb(false) }
             Island.BarGlyph { visible: scope.muteIndicator; width: visible ? 24 : 0; glyph: "󰖁"; color: Commons.Color.accent; glyphFont: Commons.Style.font.family; Accessible.role: Accessible.Button; Accessible.name: "Unmute audio"; onClicked: if (root.sink && root.sink.audio) root.sink.audio.muted = false }
@@ -198,19 +202,19 @@ Item {
             anchors.fill: parent; anchors.margins: 16; spacing: 8
             visible: scope.pinned && scope.view === "bluetooth"
             MiniButton { label: "‹"; tip: "Back to dashboard"; onClicked: scope.view = "dashboard" }
-            BluetoothPanel.Panel { width: parent.width; height: parent.height - 44; viewActive: scope.pinned && scope.view === "bluetooth"; bar: networkBar; onBackRequested: scope.closeAll() }
+            BluetoothPanel.Panel { id: bluetoothView; width: parent.width; height: parent.height - 44; viewActive: scope.pinned && scope.view === "bluetooth"; bar: networkBar; onBackRequested: scope.closeAll() }
           }
           Column {
             anchors.fill: parent; anchors.margins: 16; spacing: 8
             visible: scope.pinned && scope.view === "power"
             MiniButton { label: "‹"; tip: "Back to dashboard"; onClicked: scope.view = "dashboard" }
-            PowerPanel.Panel { width: parent.width; height: parent.height - 44; viewActive: scope.pinned && scope.view === "power"; bar: networkBar; onBackRequested: scope.closeAll() }
+            PowerPanel.Panel { id: powerView; width: parent.width; height: parent.height - 44; viewActive: scope.pinned && scope.view === "power"; bar: networkBar; onBackRequested: scope.closeAll() }
           }
           Column {
             anchors.fill: parent; anchors.margins: 16; spacing: 8
             visible: scope.pinned && scope.view === "audio"
             MiniButton { label: "‹"; tip: "Back to dashboard"; onClicked: scope.view = "dashboard" }
-            AudioPanel.Panel { width: parent.width; height: parent.height - 44; viewActive: scope.pinned && scope.view === "audio"; bar: networkBar; onBackRequested: scope.closeAll() }
+            AudioPanel.Panel { id: audioView; width: parent.width; height: parent.height - 44; viewActive: scope.pinned && scope.view === "audio"; bar: networkBar; onBackRequested: scope.closeAll() }
           }
           QtObject {
             id: networkBar
@@ -245,7 +249,7 @@ Item {
             x: surface.width - rightOffset - width * factor
             y: surface.height - bottomOffset - height * factor
           }
-          MouseArea { anchors.right: parent.right; anchors.bottom: parent.bottom; width: 108; height: 38; enabled: !scope.pinned; onClicked: { scope.pinned = true; root.readBrightness(); Qt.callLater(function() { keyFocus.forceActiveFocus() }) } }
+          MouseArea { anchors.right: parent.right; anchors.bottom: parent.bottom; width: scope.idleWidth; height: 38; enabled: !scope.pinned; onClicked: { scope.pinned = true; root.readBrightness(); Qt.callLater(function() { keyFocus.forceActiveFocus() }) } }
         }
         Item { id: keyFocus; focus: true; Keys.onEscapePressed: { if (scope.trayMenu) scope.backMenu(); else scope.closeAll() } }
         Connections { target: scope; function onPinnedChanged() { if (scope.pinned) Qt.callLater(function() { keyFocus.forceActiveFocus() }) } }
