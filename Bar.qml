@@ -14,6 +14,7 @@ import qs.Commons as Commons
 import qs.Ui as Ui
 import "island" as Island
 import "network" as Network
+import "bluetooth" as BluetoothPanel
 
 Item {
   id: root
@@ -54,6 +55,7 @@ Item {
   IpcHandler {
     target: "corner.bar"
     function open(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.readBrightness() } }
+    function bluetooth(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "bluetooth" } }
     function network(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "network" } }
     function close(): void { for (let s of root.scopes) { s.closeAll() } }
     function status(): string { return JSON.stringify({ screens: root.scopes.length, open: root.scopes.length ? root.scopes[0].pinned : false, view: root.scopes.length ? root.scopes[0].view : "", wifi: Networking.wifiEnabled, idleAvailable: !!root.idle, notificationsAvailable: !!root.notifications, sinkAvailable: !!root.sink, batteryAvailable: !!root.battery }) }
@@ -100,8 +102,8 @@ Item {
         Rectangle {
           id: surface
           anchors.right: parent.right; anchors.bottom: parent.bottom
-          width: scope.pinned ? (scope.view === "network" ? 480 : 440) : scope.hover ? 350 + (scope.muteIndicator ? 26 : 0) : 112 + scope.indicatorCount * 26
-          height: scope.pinned ? (scope.view === "network" ? Math.min(win.height, 700) : scope.trayMenu ? 490 : 370) : scope.hover ? 60 : 38
+          width: scope.pinned ? (scope.view !== "dashboard" ? Math.min(win.width, 480) : Math.min(win.width, 440)) : scope.hover ? 350 + (scope.muteIndicator ? 26 : 0) : 112 + scope.indicatorCount * 26
+          height: scope.pinned ? (scope.view !== "dashboard" ? Math.min(win.height, 700) : scope.trayMenu ? 490 : 370) : scope.hover ? 60 : 38
           topLeftRadius: Math.min(Commons.Style.cornerRadius, height / 2)
           topRightRadius: 0; bottomLeftRadius: 0; bottomRightRadius: 0
           color: root.bg; clip: true
@@ -160,7 +162,7 @@ Item {
               accent: Commons.Color.accent; textColor: root.ink; subColor: Qt.alpha(root.ink, 0.6)
               textFont: Commons.Style.font.family; glyphFont: Commons.Style.font.family
               onToggleWifi: scope.view = "network"
-              onToggleBt: if (root.adapter) Quickshell.execDetached(["omarchy-bluetooth-power", root.adapter.enabled ? "off" : "on"])
+              onToggleBt: scope.view = "bluetooth"
               onToggleCaffeine: if (root.idle) root.idle.setIdleEnabled(root.idle.stayAwake)
               onToggleDnd: if (root.notifications) root.notifications.setDoNotDisturb(!root.notifications.doNotDisturb)
               onSetBrightness: function(v) { root.setBrightness(v) }
@@ -186,6 +188,12 @@ Item {
               bar: networkBar
               onBackRequested: scope.closeAll()
             }
+          }
+          Column {
+            anchors.fill: parent; anchors.margins: 16; spacing: 8
+            visible: scope.pinned && scope.view === "bluetooth"
+            MiniButton { label: "‹"; tip: "Back to dashboard"; onClicked: scope.view = "dashboard" }
+            BluetoothPanel.Panel { width: parent.width; height: parent.height - 44; viewActive: scope.pinned && scope.view === "bluetooth"; bar: networkBar; onBackRequested: scope.closeAll() }
           }
           QtObject {
             id: networkBar
