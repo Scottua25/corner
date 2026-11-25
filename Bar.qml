@@ -155,12 +155,19 @@ Item {
             color: root.ink; font.family: Commons.Style.font.family
             font.pixelSize: 30; font.weight: Font.Bold; font.features: { "tnum": 1 }
             transformOrigin: Item.TopLeft
-            property real factor: scope.hover && !scope.pinned ? 20 / 30 : 14 / 30
-            property real rightOffset: scope.hover && !scope.pinned ? 12 + quickActions.width - quickActions.clockX - quickActions.clockW : 14
-            property real bottomOffset: scope.hover && !scope.pinned ? 8 + (44 - height * factor) / 2 : (38 - height * factor) / 2
-            Behavior on factor { NumberAnimation { duration: Commons.Style.duration(220); easing.type: Easing.OutCubic } }
-            Behavior on rightOffset { NumberAnimation { duration: Commons.Style.duration(220); easing.type: Easing.OutCubic } }
-            Behavior on bottomOffset { NumberAnimation { duration: Commons.Style.duration(220); easing.type: Easing.OutCubic } }
+            // One progress drives all geometry. Endpoints are offsets from the
+            // fixed bottom-right screen corner, independent of the animated pill.
+            property real progress: scope.hover && !scope.pinned ? 1 : 0
+            Behavior on progress { NumberAnimation { duration: Commons.Style.duration(220); easing.type: Easing.OutCubic } }
+            readonly property real idleScale: 14 / 30
+            readonly property real quickScale: 20 / 30
+            readonly property real idleRight: 14
+            readonly property real quickRight: 12 + quickActions.implicitWidth - quickActions.clockX - quickActions.clockW
+            readonly property real idleBottom: (38 - height * idleScale) / 2
+            readonly property real quickBottom: 8 + (44 - height * quickScale) / 2
+            readonly property real factor: idleScale + (quickScale - idleScale) * progress
+            readonly property real rightOffset: idleRight + (quickRight - idleRight) * progress
+            readonly property real bottomOffset: idleBottom + (quickBottom - idleBottom) * progress
             scale: factor
             x: surface.width - rightOffset - width * factor
             y: surface.height - bottomOffset - height * factor
