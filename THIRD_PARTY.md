@@ -1,0 +1,1 @@
+`IslandBorder.qml` is copied from the modified [omarchy-island fork](https://github.com/Scottua25/omarchy-island), originally by Liukskywalkerr. Its MIT license and copyright notice are in `LICENSE.island`.
