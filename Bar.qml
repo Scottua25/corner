@@ -13,6 +13,7 @@ import Quickshell.Services.SystemTray
 import qs.Commons as Commons
 import qs.Ui as Ui
 import "island" as Island
+import "network" as Network
 
 Item {
   id: root
@@ -53,8 +54,9 @@ Item {
   IpcHandler {
     target: "corner.bar"
     function open(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.readBrightness() } }
-    function close(): void { for (let s of root.scopes) { s.pinned = false; s.resetMenu() } }
-    function status(): string { return JSON.stringify({ screens: root.scopes.length, open: root.scopes.length ? root.scopes[0].pinned : false, wifi: Networking.wifiEnabled, idleAvailable: !!root.idle, notificationsAvailable: !!root.notifications, sinkAvailable: !!root.sink, batteryAvailable: !!root.battery }) }
+    function network(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "network" } }
+    function close(): void { for (let s of root.scopes) { s.closeAll() } }
+    function status(): string { return JSON.stringify({ screens: root.scopes.length, open: root.scopes.length ? root.scopes[0].pinned : false, view: root.scopes.length ? root.scopes[0].view : "", wifi: Networking.wifiEnabled, idleAvailable: !!root.idle, notificationsAvailable: !!root.notifications, sinkAvailable: !!root.sink, batteryAvailable: !!root.battery }) }
   }
   SystemClock { id: clock; precision: SystemClock.Minutes }
   PwObjectTracker { objects: [root.sink] }
@@ -65,6 +67,8 @@ Item {
       required property var modelData
       property bool pinned: false
       property bool hover: false
+      property string view: "dashboard"
+      function closeAll() { pinned = false; view = "dashboard"; resetMenu() }
       Component.onCompleted: root.scopes = root.scopes.concat([scope])
       Component.onDestruction: root.scopes = root.scopes.filter(s => s !== scope)
       property var trayItem: null
@@ -88,12 +92,12 @@ Item {
         mask: scope.pinned ? fullRegion : pillRegion
         Region { id: fullRegion; width: win.width; height: win.height }
         Region { id: pillRegion; item: surface }
-        MouseArea { anchors.fill: parent; enabled: scope.pinned; onClicked: { scope.pinned = false; scope.resetMenu() } }
+        MouseArea { anchors.fill: parent; enabled: scope.pinned; onClicked: { scope.closeAll() } }
         Rectangle {
           id: surface
           anchors.right: parent.right; anchors.bottom: parent.bottom
-          width: scope.pinned ? 440 : scope.hover ? 350 : 112
-          height: scope.pinned ? (scope.trayMenu ? 490 : 370) : scope.hover ? 60 : 38
+          width: scope.pinned ? (scope.view === "network" ? 480 : 440) : scope.hover ? 350 : 112
+          height: scope.pinned ? (scope.view === "network" ? Math.min(win.height, 700) : scope.trayMenu ? 490 : 370) : scope.hover ? 60 : 38
           topLeftRadius: Math.min(Commons.Style.cornerRadius, height / 2)
           topRightRadius: 0; bottomLeftRadius: 0; bottomRightRadius: 0
           color: root.bg; clip: true
@@ -119,7 +123,7 @@ Item {
           }
           Column {
             anchors.fill: parent; anchors.margins: 16; spacing: 8
-            opacity: scope.pinned ? Math.max(0, Math.min(1, (surface.height - 120) / 120)) : 0
+            opacity: scope.pinned && scope.view === "dashboard" ? Math.max(0, Math.min(1, (surface.height - 120) / 120)) : 0
             visible: opacity > 0; enabled: scope.pinned && opacity > 0.95
             Row {
               spacing: 6
@@ -133,7 +137,7 @@ Item {
               brightness: root.brightness; volume: root.sink && root.sink.audio ? root.sink.audio.volume : 0; muted: root.sink && root.sink.audio ? root.sink.audio.muted : false
               accent: Commons.Color.accent; textColor: root.ink; subColor: Qt.alpha(root.ink, 0.6)
               textFont: Commons.Style.font.family; glyphFont: Commons.Style.font.family
-              onToggleWifi: Networking.wifiEnabled = !Networking.wifiEnabled
+              onToggleWifi: scope.view = "network"
               onToggleBt: if (root.adapter) Quickshell.execDetached(["omarchy-bluetooth-power", root.adapter.enabled ? "off" : "on"])
               onToggleCaffeine: if (root.idle) root.idle.setIdleEnabled(root.idle.stayAwake)
               onToggleDnd: if (root.notifications) root.notifications.setDoNotDisturb(!root.notifications.doNotDisturb)
@@ -148,6 +152,27 @@ Item {
               Island.BarGlyph { glyph: "󰀻"; color: root.ink; glyphFont: Commons.Style.font.family; onClicked: { scope.pinned = false; root.menu() } }
             }
             ListView { visible: !!scope.trayMenu; width: parent.width; height: 100; clip: true; model: scope.submenuStack.length ? scope.submenuStack[scope.submenuStack.length - 1].children : menuOpener.children; delegate: Text { required property var modelData; width: ListView.view.width; height: 22; text: String(modelData.text || ""); textFormat: Text.PlainText; color: root.ink; font.pixelSize: 12; elide: Text.ElideRight; MouseArea { anchors.fill: parent; enabled: modelData.enabled && !modelData.isSeparator; onClicked: { if (modelData.hasChildren) scope.enterMenu(modelData); else { modelData.triggered(); scope.resetMenu(); scope.pinned = false } } } } }
+          }
+          Column {
+            anchors.fill: parent; anchors.margins: 16; spacing: 8
+            visible: scope.pinned && scope.view === "network"
+            MiniButton { label: "‹"; tip: "Back to dashboard"; onClicked: scope.view = "dashboard" }
+            Network.Panel {
+              id: networkView
+              width: parent.width; height: parent.height - 44
+              viewActive: scope.pinned && scope.view === "network"
+              bar: networkBar
+              onBackRequested: scope.closeAll()
+            }
+          }
+          QtObject {
+            id: networkBar
+            property color foreground: root.ink
+            property color barForeground: root.ink
+            property color urgent: Commons.Color.urgent
+            property string fontFamily: Commons.Style.font.family
+            property var shell: root.shell
+            function run(command) { Quickshell.execDetached(["bash", "-c", command]) }
           }
           Text {
             id: heroClock
@@ -174,7 +199,7 @@ Item {
           }
           MouseArea { anchors.right: parent.right; anchors.bottom: parent.bottom; width: 108; height: 38; enabled: !scope.pinned; onClicked: { scope.pinned = true; root.readBrightness(); Qt.callLater(function() { keyFocus.forceActiveFocus() }) } }
         }
-        Item { id: keyFocus; focus: true; Keys.onEscapePressed: { if (scope.trayMenu) scope.backMenu(); else scope.pinned = false } }
+        Item { id: keyFocus; focus: true; Keys.onEscapePressed: { if (scope.trayMenu) scope.backMenu(); else scope.closeAll() } }
         Connections { target: scope; function onPinnedChanged() { if (scope.pinned) Qt.callLater(function() { keyFocus.forceActiveFocus() }) } }
       }
     }
