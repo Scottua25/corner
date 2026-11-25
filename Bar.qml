@@ -16,6 +16,7 @@ import "island" as Island
 import "network" as Network
 import "bluetooth" as BluetoothPanel
 import "power" as PowerPanel
+import "audio" as AudioPanel
 
 Item {
   id: root
@@ -56,6 +57,7 @@ Item {
   IpcHandler {
     target: "corner.bar"
     function open(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.readBrightness() } }
+    function audio(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "audio" } }
     function power(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "power" } }
     function bluetooth(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "bluetooth" } }
     function network(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "network" } }
@@ -167,6 +169,7 @@ Item {
               onToggleBt: scope.view = "bluetooth"
               onToggleCaffeine: if (root.idle) root.idle.setIdleEnabled(root.idle.stayAwake)
               onToggleDnd: if (root.notifications) root.notifications.setDoNotDisturb(!root.notifications.doNotDisturb)
+              onOpenPanel: function(id) { if (id === "omarchy.audio") scope.view = "audio" }
               onSetBrightness: function(v) { root.setBrightness(v) }
               onSetVolume: function(v) { if (root.sink && root.sink.audio) { root.sink.audio.muted = false; root.sink.audio.volume = v } }
             }
@@ -203,10 +206,17 @@ Item {
             MiniButton { label: "‹"; tip: "Back to dashboard"; onClicked: scope.view = "dashboard" }
             PowerPanel.Panel { width: parent.width; height: parent.height - 44; viewActive: scope.pinned && scope.view === "power"; bar: networkBar; onBackRequested: scope.closeAll() }
           }
+          Column {
+            anchors.fill: parent; anchors.margins: 16; spacing: 8
+            visible: scope.pinned && scope.view === "audio"
+            MiniButton { label: "‹"; tip: "Back to dashboard"; onClicked: scope.view = "dashboard" }
+            AudioPanel.Panel { width: parent.width; height: parent.height - 44; viewActive: scope.pinned && scope.view === "audio"; bar: networkBar; onBackRequested: scope.closeAll() }
+          }
           QtObject {
             id: networkBar
             property color foreground: root.ink
             property color barForeground: root.ink
+            property color background: root.bg
             property color urgent: Commons.Color.urgent
             property string fontFamily: Commons.Style.font.family
             property var shell: root.shell
