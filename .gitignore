@@ -1,1 +1,3 @@
 shell-before-corner.json
+__pycache__/
+*.pyc
