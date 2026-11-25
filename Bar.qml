@@ -15,6 +15,7 @@ import qs.Ui as Ui
 import "island" as Island
 import "network" as Network
 import "bluetooth" as BluetoothPanel
+import "power" as PowerPanel
 
 Item {
   id: root
@@ -55,6 +56,7 @@ Item {
   IpcHandler {
     target: "corner.bar"
     function open(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.readBrightness() } }
+    function power(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "power" } }
     function bluetooth(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "bluetooth" } }
     function network(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "network" } }
     function close(): void { for (let s of root.scopes) { s.closeAll() } }
@@ -141,7 +143,7 @@ Item {
             opacity: !scope.pinned ? Math.max(0, Math.min(1, (surface.width - 260) / 70)) : 0
             visible: opacity > 0; enabled: !scope.pinned && opacity > 0.95
             onScreenshot: { scope.pinned = true; root.readBrightness() }
-            onBattery: { scope.pinned = true; root.readBrightness() }
+            onBattery: { scope.pinned = true; scope.view = "power" }
             onCaffeine: if (root.idle) root.idle.setIdleEnabled(root.idle.stayAwake)
             onDndToggle: if (root.notifications) root.notifications.setDoNotDisturb(!root.notifications.doNotDisturb)
           }
@@ -170,7 +172,7 @@ Item {
             }
             Row {
               spacing: 8
-              Island.BatteryIcon { anchors.verticalCenter: parent.verticalCenter; level: root.battery ? root.battery.percentage : 0; charging: !UPower.onBattery; tint: Commons.Color.accent; outline: root.ink; visible: !!root.battery && root.battery.ready }
+              Island.BatteryIcon { TapHandler { onTapped: scope.view = "power" } anchors.verticalCenter: parent.verticalCenter; level: root.battery ? root.battery.percentage : 0; charging: !UPower.onBattery; tint: Commons.Color.accent; outline: root.ink; visible: !!root.battery && root.battery.ready }
               Text { anchors.verticalCenter: parent.verticalCenter; text: root.battery && root.battery.ready ? Math.round(root.battery.percentage * 100) + "%" : ""; color: root.ink; font.pixelSize: 12; textFormat: Text.PlainText }
               Repeater { model: SystemTray.items; delegate: Item { required property var modelData; width: 24; height: 24; IconImage { anchors.centerIn: parent; width: 18; height: 18; source: modelData.icon } MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton; onClicked: function(mouse) { if (modelData.menu && (mouse.button === Qt.RightButton || modelData.onlyMenu)) { scope.resetMenu(); scope.trayItem = modelData; scope.trayMenu = modelData.menu } else modelData.activate() } } } }
               Island.BarGlyph { glyph: "󰀻"; color: root.ink; glyphFont: Commons.Style.font.family; onClicked: { scope.pinned = false; root.menu() } }
@@ -194,6 +196,12 @@ Item {
             visible: scope.pinned && scope.view === "bluetooth"
             MiniButton { label: "‹"; tip: "Back to dashboard"; onClicked: scope.view = "dashboard" }
             BluetoothPanel.Panel { width: parent.width; height: parent.height - 44; viewActive: scope.pinned && scope.view === "bluetooth"; bar: networkBar; onBackRequested: scope.closeAll() }
+          }
+          Column {
+            anchors.fill: parent; anchors.margins: 16; spacing: 8
+            visible: scope.pinned && scope.view === "power"
+            MiniButton { label: "‹"; tip: "Back to dashboard"; onClicked: scope.view = "dashboard" }
+            PowerPanel.Panel { width: parent.width; height: parent.height - 44; viewActive: scope.pinned && scope.view === "power"; bar: networkBar; onBackRequested: scope.closeAll() }
           }
           QtObject {
             id: networkBar
