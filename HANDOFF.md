@@ -2,6 +2,9 @@
 
 ## Latest interaction refinements
 
+- `058148e` fixes the hover clock: Island's unconnected clock `TapHandler` was competing with Corner's idle-sized `MouseArea`. The existing Corner mouse target now tracks the interpolated idle/hover pill bounds and supplies its highlight; persistent idle indicators retain priority. The redundant hover nine-dot button was removed, with width calculated from the remaining QuickActions; the dashboard launcher is unchanged.
+- The revised plugin was activated by `omarchy restart shell`. `qmlformat` parsed both changed QML files; dashboard IPC open/close succeeded, no Corner QML errors or binding loops appeared in the new shell log, and Hyprland reported zero reserved space. The Island service remains stopped and the rollback snapshot and plugin link remain present. No graphical automation surface was available: the clock pill, interrupted animation, indicators and hover control clicks still need live pointer testing. The calendar backend was not changed.
+
 - `696a76e` derives a smaller idle height from the rendered clock, keeping the font size and screen-corner coordinates; idle indicators are vertically centered in the shorter surface.
 - `9e28f79` starts hover expansion only from the clock, retaining the expanded surface's 180 ms exit transfer delay. Active idle indicators remain separate click targets.
 - `3bd5edc` adds an embedded session menu with Omarchy lock, suspend, supported hibernate, logout, restart and shutdown commands. Logout, restart and shutdown require an in-panel confirmation. Hibernate and suspend availability follow Omarchy's menu checks, evaluated on opening. The workspace-row power button is aligned to the currently implemented right corner; its mirroring must follow the effective corner when alternative positions are implemented.
