@@ -153,7 +153,7 @@ Item {
       }
       readonly property real idleHeight: Math.max(26, Math.ceil(heroClock.implicitHeight * (14 / 30)) + 8)
       readonly property real idleWidth: Math.ceil(heroClock.implicitWidth * (14 / 30)) + 24
-      readonly property real toolHeight: view === "settings" ? 490 : view === "network" ? networkView.preferredContentHeight : view === "bluetooth" ? bluetoothView.preferredContentHeight : view === "power" ? powerView.preferredContentHeight : view === "weather" ? weatherView.preferredContentHeight : view === "calendar" ? calendarView.preferredContentHeight : audioView.preferredContentHeight
+      readonly property real toolHeight: view === "settings" ? settingsView.preferredContentHeight : view === "network" ? networkView.preferredContentHeight : view === "bluetooth" ? bluetoothView.preferredContentHeight : view === "power" ? powerView.preferredContentHeight : view === "weather" ? weatherView.preferredContentHeight : view === "calendar" ? calendarView.preferredContentHeight : audioView.preferredContentHeight
       property string view: "dashboard"
       function closeAll() { pinned = false; view = "dashboard"; resetMenu() }
       Component.onCompleted: root.scopes = root.scopes.concat([scope])
@@ -247,6 +247,7 @@ Item {
             opacity: scope.pinned && scope.view === "dashboard" ? Math.max(0, Math.min(1, (surface.height - 120) / 120)) : 0
             visible: opacity > 0; enabled: scope.pinned && opacity > 0.95
             Item {
+              visible: root.preferences.workspaceOrientation === "horizontal"
               width: parent.width; height: Math.max(28, Math.min(160, workspaceGrid.implicitHeight))
               // Follow the implemented anchor; bind this to the effective corner when positions are implemented.
               LayoutMirroring.enabled: false
@@ -263,6 +264,11 @@ Item {
               }
               MiniButton { anchors.right: parent.right; label: "󰐥"; tip: "Session power"; onClicked: scope.openSession() }
             }
+            Item {
+              width: parent.width; height: Math.max(dashboardMain.implicitHeight, root.preferences.workspaceOrientation === "vertical" ? 100 : 0)
+              Column {
+                id: dashboardMain
+                width: parent.width - (root.preferences.workspaceOrientation === "vertical" ? 38 : 0); spacing: 8
             Island.ControlCenter {
               width: parent.width; active: scope.pinned
               wifiOn: Networking.wifiEnabled; btOn: !!root.adapter && root.adapter.enabled
@@ -332,6 +338,22 @@ Item {
               Repeater { model: SystemTray.items; delegate: Item { required property var modelData; width: 24; height: 24; IconImage { anchors.centerIn: parent; width: 18; height: 18; source: modelData.icon } MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton; onClicked: function(mouse) { if (modelData.menu && (mouse.button === Qt.RightButton || modelData.onlyMenu)) { scope.resetMenu(); scope.trayItem = modelData; scope.trayMenu = modelData.menu } else modelData.activate() } } } }
             }
             ListView { visible: !!scope.trayMenu; width: parent.width; height: 100; clip: true; model: scope.submenuStack.length ? scope.submenuStack[scope.submenuStack.length - 1].children : menuOpener.children; delegate: Text { required property var modelData; width: ListView.view.width; height: 22; text: String(modelData.text || ""); textFormat: Text.PlainText; color: root.ink; font.pixelSize: 12; elide: Text.ElideRight; MouseArea { anchors.fill: parent; enabled: modelData.enabled && !modelData.isSeparator; onClicked: { if (modelData.hasChildren) scope.enterMenu(modelData); else { modelData.triggered(); scope.resetMenu(); scope.pinned = false } } } } }
+              }
+              Item {
+                anchors.right: parent.right; width: 28; height: parent.height
+                visible: root.preferences.workspaceOrientation === "vertical"
+                MiniButton { id: sidebarLauncher; anchors.top: parent.top; label: "󰀻"; tip: "Omarchy menu"; onClicked: { scope.pinned = false; root.menu() } }
+                Flickable {
+                  anchors.top: sidebarLauncher.bottom; anchors.topMargin: 6; anchors.bottom: sidebarPower.top; anchors.bottomMargin: 6
+                  width: 28; clip: true; contentWidth: width; contentHeight: sidebarWorkspaces.implicitHeight; boundsBehavior: Flickable.StopAtBounds
+                  Column {
+                    id: sidebarWorkspaces; spacing: 6
+                    Repeater { model: scope.workspaceIds; MiniButton { required property int modelData; label: String(modelData); active: Hyprland.focusedMonitor && Hyprland.focusedMonitor.activeWorkspace && Hyprland.focusedMonitor.activeWorkspace.id === modelData; onClicked: { Hyprland.dispatch("hl.dsp.focus({ workspace = \"" + modelData + "\" })"); scope.pinned = false } } }
+                  }
+                }
+                MiniButton { id: sidebarPower; anchors.bottom: parent.bottom; label: "󰐥"; tip: "Session power"; onClicked: scope.openSession() }
+              }
+            }
           }
           Column {
             anchors.fill: parent; anchors.margins: 16; spacing: 8
@@ -488,9 +510,9 @@ Item {
           Text {
             id: dashboardDate
             anchors.right: parent.right; anchors.rightMargin: 14 + heroClock.implicitWidth * (14 / 30) + 24
-            anchors.bottom: parent.bottom; anchors.bottomMargin: 12
+            y: heroClock.y + heroClock.baselineOffset * heroClock.factor - baselineOffset
             text: clock.date.toLocaleDateString(Qt.locale(Commons.I18n.formatLocale), root.preferences.dateFormat)
-            textFormat: Text.PlainText; color: root.ink; font.pixelSize: 12
+            textFormat: Text.PlainText; color: root.ink; font.family: Commons.Style.font.family; font.pixelSize: 14; font.weight: Font.Bold; font.features: { "tnum": 1 }
             width: Math.min(implicitWidth, Math.max(0, surface.width - scope.idleWidth - 88)); elide: Text.ElideLeft; horizontalAlignment: Text.AlignRight
             visible: scope.pinned && scope.view === "dashboard"
             MouseArea { anchors.fill: parent; onClicked: scope.view = "calendar" }

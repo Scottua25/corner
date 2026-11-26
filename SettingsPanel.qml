@@ -11,6 +11,7 @@ Item {
   property var calendarSources: []
   property string category: "Appearance"
   property bool resetting: false
+  readonly property real preferredContentHeight: tabs.implicitHeight + 8 + contents.implicitHeight
   signal change(string group, string key, var value)
   signal resetRequested()
   readonly property color ink: Commons.Color.foreground
