@@ -30,6 +30,8 @@ Column {
   property real volume: 0
   property bool muted: false
   property bool active: false
+  property var controlOrder: []
+  property var hiddenControls: []
   // style
   property color accent: "white"
   property color bgForAccent: "black"
@@ -70,14 +72,14 @@ Column {
     width: parent.width
     columns: 2; columnSpacing: 8; rowSpacing: 8
     Repeater {
-      model: [
+      model: cc.sortedControls([
         { glyph: cc.wifiOn ? "󰤨" : "󰤮", title: "Wi-Fi", sub: cc.wifiOn ? (cc.wifiName || I18n.t("on")) : I18n.t("off"), on: cc.wifiOn, available: cc.wifiAvailable, act: "wifi" },
         { glyph: cc.btOn ? "󰂯" : "󰂲", title: "Bluetooth", sub: cc.btOn ? (cc.btDevice || I18n.t("on")) : I18n.t("off"), on: cc.btOn, available: cc.btAvailable, act: "bt" },
         { glyph: "󰅶", title: I18n.t("caffeine"), sub: cc.stayAwake ? I18n.t("caffeineOn") : I18n.t("off"), on: cc.stayAwake, available: cc.idleAvailable, act: "caffeine" },
         { glyph: "󰂛", title: I18n.t("dnd"), sub: cc.dnd ? I18n.t("active") : I18n.t("off"), on: cc.dnd, available: cc.dndAvailable, act: "dnd" },
         { glyph: "󰁹", title: "Battery", sub: cc.batteryState + (cc.powerProfile ? " · " + cc.powerProfile : ""), on: false, available: cc.batteryAvailable, act: "power" },
         { glyph: cc.muted ? "󰖁" : "󰕾", title: "Audio", sub: cc.muted ? "Muted" : Math.round(cc.volume * 100) + "%", on: !cc.muted, available: cc.audioAvailable, act: "audio" }
-      ].filter(function(item) { return item.act !== "power" || cc.batteryAvailable })
+      ])
       Rectangle {
         id: pill
         required property var modelData
@@ -117,6 +119,13 @@ Column {
         Accessible.role: Accessible.Button; Accessible.name: pill.modelData.title + ": " + pill.modelData.sub
       }
     }
+  }
+
+  function sortedControls(items) {
+    let names = { bt: "bluetooth", power: "battery" }
+    let order = cc.controlOrder.concat(["wifi", "bluetooth", "caffeine", "dnd", "battery", "audio"])
+    return items.filter(function(item) { let id = names[item.act] || item.act; return cc.hiddenControls.indexOf(id) < 0 && (id !== "battery" || cc.batteryAvailable) })
+      .sort(function(a, b) { return order.indexOf(names[a.act] || a.act) - order.indexOf(names[b.act] || b.act) })
   }
 
   // ── Brightness and volume sliders ─────────────────────────────────────────

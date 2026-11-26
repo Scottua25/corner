@@ -30,11 +30,35 @@ Item {
   property var pluginRegistry: null
   property bool barHidden: false
   property var preferences: Settings.normalize({})
+  property var rawSettings: ({})
+  property bool settingsValid: true
+  property string settingsError: ""
+  readonly property string settingsDirectory: (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config") + "/omarchy-corner"
+  function updateSetting(group, key, value) {
+    if (!settingsValid) { settingsError = "Fix the invalid settings file before saving"; return }
+    if (!Settings.valid(group, key, value)) { settingsError = "Invalid setting value"; return }
+    let next = JSON.parse(JSON.stringify(rawSettings))
+    if (group) { if (!next[group] || typeof next[group] !== "object" || Array.isArray(next[group])) next[group] = {}; next[group][key] = value }
+    else next[key] = value
+    rawSettings = next; preferences = Settings.normalize(next); settingsError = ""; settingsSave.restart()
+  }
+  function resetSettings() {
+    if (!settingsValid) return
+    let next = JSON.parse(JSON.stringify(rawSettings))
+    for (let key of ["position", "clockFormat", "dateFormat", "animations", "animationDuration", "hoverEnabled", "hoverExitDelay", "confirmPower"]) delete next[key]
+    let keys = { workspace: ["count", "orientation", "mode"], controls: ["order", "hidden", "showWeather", "showCalendar"], calendar: ["source", "enabled", "syncMinutes", "weekStart", "showUpcoming", "hiddenCalendars"], weather: ["provider", "location", "units", "refreshMinutes"], indicators: ["persistent", "contextual"] }
+    for (let group in keys) if (next[group] && typeof next[group] === "object" && !Array.isArray(next[group])) for (let key of keys[group]) delete next[group][key]
+    rawSettings = next; preferences = Settings.normalize(next); settingsSave.restart()
+  }
+  Timer { id: settingsSave; interval: 200; onTriggered: if (!settingsMkdir.running) settingsMkdir.running = true }
+  Process { id: settingsMkdir; command: ["mkdir", "-p", root.settingsDirectory]; onExited: function(code) { if (code === 0) settingsFile.setText(JSON.stringify(root.rawSettings, null, 2) + "\n"); else root.settingsError = "Could not create settings directory" } }
   FileView {
-    path: (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config") + "/omarchy-corner/settings.json"
-    watchChanges: true; printErrors: false
+    id: settingsFile
+    path: root.settingsDirectory + "/settings.json"
+    watchChanges: true; printErrors: false; blockLoading: true; atomicWrites: true
     onFileChanged: reload()
-    onLoaded: { try { root.preferences = Settings.normalize(JSON.parse(text())) } catch (e) { console.warn("corner: invalid settings; retaining last valid values") } }
+    onLoaded: { try { let data = text(); if (data.length > 262144) throw new Error("too large"); let obj = JSON.parse(data); if (!obj || typeof obj !== "object" || Array.isArray(obj)) throw new Error("not an object"); root.rawSettings = obj; root.preferences = Settings.normalize(obj); root.settingsValid = true; root.settingsError = "" } catch (e) { root.settingsValid = false; root.settingsError = "Invalid settings file; changes disabled"; console.warn("corner: invalid settings; retaining last valid values") } }
+    onSaveFailed: root.settingsError = "Could not save settings"
   }
   readonly property string position: "bottom"
   readonly property bool vertical: false
@@ -64,6 +88,7 @@ Item {
   }
   Connections { target: Hyprland; function onRawEvent(event) { if (event.name === "configreloaded" && !borderProbe.running) borderProbe.running = true } }
   property var scopes: []
+  onPreferencesChanged: if (!preferences.hoverEnabled) for (let s of scopes) s.hover = false
   IpcHandler {
     target: "corner.bar"
     function open(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.readBrightness() } }
@@ -76,11 +101,12 @@ Item {
     function bluetooth(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "bluetooth" } }
     function network(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "network" } }
     function session(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].openSession() } }
+    function settings(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "settings" } }
     function close(): void { for (let s of root.scopes) { s.closeAll() } }
     function status(): string { return JSON.stringify({ screens: root.scopes.length, open: root.scopes.length ? root.scopes[0].pinned : false, weatherUpdated: root.scopes.length ? root.scopes[0].weather.updatedAt : 0, weatherFetching: root.scopes.length ? root.scopes[0].weather.fetching : false, view: root.scopes.length ? root.scopes[0].view : "", calendarEnabled: calendarBackend.enabled, calendarSyncing: calendarBackend.syncing, calendarLastSynced: calendarBackend.lastSynced, calendarDays: Object.keys(calendarBackend.eventsByDate).length, calendarUpcoming: !!calendarBackend.upcoming, calendarFailed: calendarBackend.failed, wifi: Networking.wifiEnabled, idleAvailable: !!root.idle, notificationsAvailable: !!root.notifications, sinkAvailable: !!root.sink, batteryAvailable: !!root.battery }) }
   }
   SystemClock { id: clock; precision: SystemClock.Minutes }
-  CalendarPanel.Backend { id: calendarBackend; enabled: root.preferences.calendarEnabled; syncMinutes: root.preferences.calendarSyncMinutes; now: clock.date }
+  CalendarPanel.Backend { id: calendarBackend; enabled: root.preferences.calendarEnabled; syncMinutes: root.preferences.calendarSyncMinutes; hiddenCalendars: root.preferences.calendarHidden; now: clock.date }
   PwObjectTracker { objects: [root.sink] }
   Variants {
     model: Quickshell.screens
@@ -92,17 +118,26 @@ Item {
       property bool hover: false
       property bool focusPrimed: false
       property var focusBaseline: null
-      readonly property bool awakeIndicator: !!root.idle && root.idle.stayAwake
-      readonly property bool dndIndicator: !!root.notifications && root.notifications.doNotDisturb
-      readonly property bool muteIndicator: !!root.sink && !!root.sink.audio && root.sink.audio.muted
-      readonly property bool batteryIndicator: !!root.battery && root.battery.ready && root.battery.isLaptopBattery && (root.battery.state === UPowerDeviceState.Charging || (UPower.onBattery && root.battery.percentage <= 0.2))
+      readonly property var workspaceIds: {
+        if (root.preferences.workspaceMode !== "dynamic") return Array.from({length: root.preferences.workspaceCount}, function(_, i) { return i + 1 })
+        let ids = Hyprland.workspaces.values.map(function(w) { return w.id }).filter(function(id) { return id > 0 }).sort(function(a, b) { return a - b })
+        let active = Hyprland.focusedWorkspace ? Hyprland.focusedWorkspace.id : 1
+        if (active > 0 && ids.indexOf(active) < 0) ids.push(active)
+        ids.sort(function(a, b) { return a - b })
+        if (ids.length > 10) { let cut = ids.slice(0, 10); if (cut.indexOf(active) < 0) cut[9] = active; ids = cut }
+        return ids.length ? ids : [1]
+      }
+      readonly property bool awakeIndicator: root.preferences.persistentIndicators && !!root.idle && root.idle.stayAwake
+      readonly property bool dndIndicator: root.preferences.persistentIndicators && !!root.notifications && root.notifications.doNotDisturb
+      readonly property bool muteIndicator: root.preferences.persistentIndicators && !!root.sink && !!root.sink.audio && root.sink.audio.muted
+      readonly property bool batteryIndicator: root.preferences.contextualIndicators && !!root.battery && root.battery.ready && root.battery.isLaptopBattery && (root.battery.state === UPowerDeviceState.Charging || (UPower.onBattery && root.battery.percentage <= 0.2))
       readonly property int indicatorCount: (awakeIndicator ? 1 : 0) + (dndIndicator ? 1 : 0) + (muteIndicator ? 1 : 0) + (batteryIndicator ? 1 : 0)
       property bool canSuspend: false
       property bool canHibernate: false
       property string pendingSessionAction: ""
       function openSession() { pendingSessionAction = ""; view = "session"; if (!sleepCapabilities.running) sleepCapabilities.running = true }
       function sessionAction(action) {
-        if (action === "logout" || action === "reboot" || action === "shutdown") { pendingSessionAction = action; return }
+        if (action === "logout" || action === "reboot" || action === "shutdown") { pendingSessionAction = action; if (!root.preferences.confirmPower) confirmSessionAction(); return }
         let command = action === "lock" ? ["omarchy-system-lock"] : action === "suspend" && canSuspend ? ["systemctl", "suspend"] : action === "hibernate" && canHibernate ? ["systemctl", "hibernate"] : []
         if (command.length) { closeAll(); Quickshell.execDetached(command) }
       }
@@ -118,7 +153,7 @@ Item {
       }
       readonly property real idleHeight: Math.max(26, Math.ceil(heroClock.implicitHeight * (14 / 30)) + 8)
       readonly property real idleWidth: Math.ceil(heroClock.implicitWidth * (14 / 30)) + 24
-      readonly property real toolHeight: view === "network" ? networkView.preferredContentHeight : view === "bluetooth" ? bluetoothView.preferredContentHeight : view === "power" ? powerView.preferredContentHeight : view === "weather" ? weatherView.preferredContentHeight : view === "calendar" ? calendarView.preferredContentHeight : audioView.preferredContentHeight
+      readonly property real toolHeight: view === "settings" ? 490 : view === "network" ? networkView.preferredContentHeight : view === "bluetooth" ? bluetoothView.preferredContentHeight : view === "power" ? powerView.preferredContentHeight : view === "weather" ? weatherView.preferredContentHeight : view === "calendar" ? calendarView.preferredContentHeight : audioView.preferredContentHeight
       property string view: "dashboard"
       function closeAll() { pinned = false; view = "dashboard"; resetMenu() }
       Component.onCompleted: root.scopes = root.scopes.concat([scope])
@@ -131,7 +166,7 @@ Item {
       function backMenu() { if (!submenuStack.length) { resetMenu(); return } let stack = submenuStack.slice(); let opener = stack.pop(); submenuStack = stack; opener.destroy() }
       Component { id: submenuComponent; QsMenuOpener {} }
       QsMenuOpener { id: menuOpener; menu: scope.trayMenu }
-      Timer { id: hoverTransfer; interval: 180; onTriggered: if (!pillHover.hovered && !clockHit.containsMouse) scope.hover = false }
+      Timer { id: hoverTransfer; interval: root.preferences.hoverExitDelay; onTriggered: if (!pillHover.hovered && !clockHit.containsMouse) scope.hover = false }
       // Match Omarchy KeyboardPanel: acquire focus on an already-mapped
       // surface, then release the exclusive grab so Hyprland handles binds.
       Timer { id: focusPrime; interval: 75; onTriggered: if (scope.pinned) scope.focusPrimed = true }
@@ -165,8 +200,8 @@ Item {
           topLeftRadius: Math.min(Commons.Style.cornerRadius, height / 2)
           topRightRadius: 0; bottomLeftRadius: 0; bottomRightRadius: 0
           color: root.bg; clip: true
-          Behavior on width { NumberAnimation { duration: Commons.Style.duration(220); easing.type: Easing.OutCubic } }
-          Behavior on height { NumberAnimation { duration: Commons.Style.duration(220); easing.type: Easing.OutCubic } }
+          Behavior on width { NumberAnimation { duration: root.preferences.animations === "off" ? 0 : Commons.Style.duration(root.preferences.animationDuration); easing.type: Easing.OutCubic } }
+          Behavior on height { NumberAnimation { duration: root.preferences.animations === "off" ? 0 : Commons.Style.duration(root.preferences.animationDuration); easing.type: Easing.OutCubic } }
           IslandBorder { position: "bottom-right"; borderWidth: root.borderWidth; rounding: Commons.Style.cornerRadius; colors: root.borderColors; angle: root.borderAngle }
           MouseArea { anchors.fill: parent; enabled: scope.pinned }
           // The whole capsule retains hover once expanded, but cannot start it.
@@ -212,14 +247,19 @@ Item {
             opacity: scope.pinned && scope.view === "dashboard" ? Math.max(0, Math.min(1, (surface.height - 120) / 120)) : 0
             visible: opacity > 0; enabled: scope.pinned && opacity > 0.95
             Item {
-              width: parent.width; height: 28
+              width: parent.width; height: Math.max(28, Math.min(160, workspaceGrid.implicitHeight))
               // Follow the implemented anchor; bind this to the effective corner when positions are implemented.
               LayoutMirroring.enabled: false
               LayoutMirroring.childrenInherit: true
-              Row {
-                anchors.left: parent.left; spacing: 6
-                MiniButton { label: "󰀻"; tip: "Omarchy menu"; onClicked: { scope.pinned = false; root.menu() } }
-                Repeater { model: root.preferences.workspaceCount; MiniButton { required property int index; label: String(index + 1); active: Hyprland.focusedMonitor && Hyprland.focusedMonitor.activeWorkspace && Hyprland.focusedMonitor.activeWorkspace.id === index + 1; onClicked: { Hyprland.dispatch("hl.dsp.focus({ workspace = \"" + (index + 1) + "\" })"); scope.pinned = false } } }
+              Flickable {
+                anchors.left: parent.left; width: Math.min(parent.width - 34, workspaceGrid.implicitWidth); height: parent.height
+                contentWidth: workspaceGrid.implicitWidth; contentHeight: workspaceGrid.implicitHeight; clip: true; boundsBehavior: Flickable.StopAtBounds
+                Grid {
+                  id: workspaceGrid
+                  columns: root.preferences.workspaceOrientation === "vertical" ? 1 : scope.workspaceIds.length + 1; rowSpacing: 6; columnSpacing: 6
+                  MiniButton { label: "󰀻"; tip: "Omarchy menu"; onClicked: { scope.pinned = false; root.menu() } }
+                  Repeater { model: scope.workspaceIds; MiniButton { required property int modelData; label: String(modelData); active: Hyprland.focusedMonitor && Hyprland.focusedMonitor.activeWorkspace && Hyprland.focusedMonitor.activeWorkspace.id === modelData; onClicked: { Hyprland.dispatch("hl.dsp.focus({ workspace = \"" + modelData + "\" })"); scope.pinned = false } } }
+                }
               }
               MiniButton { anchors.right: parent.right; label: "󰐥"; tip: "Session power"; onClicked: scope.openSession() }
             }
@@ -231,6 +271,7 @@ Item {
               accent: Commons.Color.accent; textColor: root.ink; subColor: Qt.alpha(root.ink, 0.6)
               textFont: Commons.Style.font.family; glyphFont: Commons.Style.font.family
               audioAvailable: !!root.sink && !!root.sink.audio; wifiAvailable: Networking.backend === NetworkBackendType.NetworkManager; btAvailable: !!root.adapter; idleAvailable: !!root.idle; dndAvailable: !!root.notifications
+              controlOrder: root.preferences.controlOrder; hiddenControls: root.preferences.hiddenControls
               batteryAvailable: !!root.battery && root.battery.ready && root.battery.isLaptopBattery
               batteryState: root.battery ? Math.round(root.battery.percentage * 100) + "% · " + (root.battery.state === UPowerDeviceState.Charging ? "Charging" : root.battery.state === UPowerDeviceState.FullyCharged ? "Charged" : UPower.onBattery ? "On battery" : "Plugged in") : ""
               powerProfile: powerView.activeProfile; bgForAccent: root.bg
@@ -248,9 +289,10 @@ Item {
               onSetVolume: function(v) { if (root.sink && root.sink.audio) { root.sink.audio.muted = false; root.sink.audio.volume = v } }
             }
             Row {
-              width: parent.width; spacing: 8
+              width: parent.width; spacing: 8; visible: root.preferences.showWeather || root.preferences.showCalendar
               Rectangle {
-                width: (parent.width - parent.spacing) / 2; height: 96; radius: 16
+                visible: root.preferences.showCalendar
+                width: root.preferences.showWeather ? (parent.width - parent.spacing) / 2 : parent.width; height: 96; radius: 16
                 color: Qt.alpha(root.ink, calendarHover.containsMouse ? 0.15 : 0.08)
                 MouseArea { id: calendarHover; anchors.fill: parent; hoverEnabled: true; onClicked: scope.view = "calendar" }
                 Rectangle { x: 12; y: 13; width: 40; height: 44; radius: 7; color: Qt.alpha(root.ink, 0.12)
@@ -259,14 +301,15 @@ Item {
                 }
                 Column { anchors.left: parent.left; anchors.leftMargin: 60; anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter; spacing: 4
                   Text { width: parent.width; text: clock.date.toLocaleDateString(Qt.locale(Commons.I18n.formatLocale), "ddd, MMM d"); textFormat: Text.PlainText; color: root.ink; font.pixelSize: 13; font.bold: true; elide: Text.ElideRight }
-                  Text { width: parent.width; text: calendarBackend.upcoming ? calendarBackend.upcoming.event.title : calendarBackend.enabled ? "No upcoming events" : "Calendar sync off"; textFormat: Text.PlainText; color: Qt.alpha(root.ink, 0.65); font.pixelSize: 10; elide: Text.ElideRight }
-                  Text { width: parent.width; visible: !!calendarBackend.upcoming; text: calendarBackend.upcoming ? calendarBackend.upcoming.date + " · " + calendarBackend.upcoming.event.startTime : ""; textFormat: Text.PlainText; color: Qt.alpha(root.ink, 0.55); font.pixelSize: 9; elide: Text.ElideRight }
+                  Text { width: parent.width; text: !root.preferences.calendarShowUpcoming ? "Calendar" : calendarBackend.upcoming ? calendarBackend.upcoming.event.title : calendarBackend.enabled ? "No upcoming events" : "Calendar sync off"; textFormat: Text.PlainText; color: Qt.alpha(root.ink, 0.65); font.pixelSize: 10; elide: Text.ElideRight }
+                  Text { width: parent.width; visible: root.preferences.calendarShowUpcoming && !!calendarBackend.upcoming; text: calendarBackend.upcoming ? calendarBackend.upcoming.date + " · " + calendarBackend.upcoming.event.startTime : ""; textFormat: Text.PlainText; color: Qt.alpha(root.ink, 0.55); font.pixelSize: 9; elide: Text.ElideRight }
                 }
                 Accessible.role: Accessible.Button; Accessible.name: "Open calendar"
               }
               Rectangle {
                 id: weatherCard
-                width: (parent.width - parent.spacing) / 2; height: 96; radius: 16
+                visible: root.preferences.showWeather
+                width: root.preferences.showCalendar ? (parent.width - parent.spacing) / 2 : parent.width; height: 96; radius: 16
                 color: Qt.alpha(root.ink, weatherHover.containsMouse ? 0.15 : 0.08)
                 MouseArea { id: weatherHover; anchors.fill: parent; hoverEnabled: true; onClicked: scope.view = "weather" }
                 Text { x: 12; y: 14; text: weatherView.label || "󰖐"; textFormat: Text.PlainText; color: Commons.Color.accent; font.family: Commons.Style.font.family; font.pixelSize: 25 }
@@ -398,7 +441,16 @@ Item {
             anchors.fill: parent; anchors.margins: 16; spacing: 8
             visible: scope.pinned && scope.view === "calendar"
             MiniButton { label: "‹"; tip: "Back to dashboard"; onClicked: scope.view = "dashboard" }
-            CalendarPanel.Panel { id: calendarView; width: parent.width; height: parent.height - 44; bar: networkBar; calendarData: calendarBackend; viewActive: scope.pinned && scope.view === "calendar"; onBackRequested: scope.closeAll() }
+            CalendarPanel.Panel { id: calendarView; width: parent.width; height: parent.height - 44; bar: networkBar; calendarData: calendarBackend; settings: ({weekStartDay: root.preferences.calendarWeekStart === "locale" ? null : root.preferences.calendarWeekStart}); viewActive: scope.pinned && scope.view === "calendar"; onBackRequested: scope.closeAll(); onWeekStartRequested: value => root.updateSetting("calendar", "weekStart", value) }
+          }
+          Column {
+            anchors.fill: parent; anchors.margins: 16; spacing: 8
+            visible: scope.pinned && scope.view === "settings"
+            Row { spacing: 8
+              MiniButton { label: "‹"; tip: "Back to dashboard"; onClicked: scope.view = "dashboard" }
+              Text { anchors.verticalCenter: parent.verticalCenter; text: "Settings"; textFormat: Text.PlainText; color: root.ink; font.pixelSize: 15; font.bold: true }
+            }
+            SettingsPanel { id: settingsView; width: parent.width; height: Math.max(0, parent.height - 44); preferences: root.preferences; calendarSources: calendarBackend.calendars; previewTime: clock.date; version: root.manifest && root.manifest.version ? root.manifest.version : "0.1.0"; errorText: root.settingsError; onChange: (group, key, value) => root.updateSetting(group, key, value); onResetRequested: root.resetSettings() }
           }
           QtObject {
             id: networkBar
@@ -419,7 +471,7 @@ Item {
             // One progress drives all geometry. Endpoints are offsets from the
             // fixed bottom-right screen corner, independent of the animated pill.
             property real progress: scope.hover && !scope.pinned ? 1 : 0
-            Behavior on progress { NumberAnimation { duration: Commons.Style.duration(220); easing.type: Easing.OutCubic } }
+            Behavior on progress { NumberAnimation { duration: root.preferences.animations === "off" ? 0 : Commons.Style.duration(root.preferences.animationDuration); easing.type: Easing.OutCubic } }
             readonly property real idleScale: 14 / 30
             readonly property real quickScale: 20 / 30
             readonly property real idleRight: 14
@@ -439,11 +491,12 @@ Item {
             anchors.bottom: parent.bottom; anchors.bottomMargin: 12
             text: clock.date.toLocaleDateString(Qt.locale(Commons.I18n.formatLocale), root.preferences.dateFormat)
             textFormat: Text.PlainText; color: root.ink; font.pixelSize: 12
-            width: Math.min(implicitWidth, Math.max(0, surface.width - scope.idleWidth - 48)); elide: Text.ElideLeft; horizontalAlignment: Text.AlignRight
+            width: Math.min(implicitWidth, Math.max(0, surface.width - scope.idleWidth - 88)); elide: Text.ElideLeft; horizontalAlignment: Text.AlignRight
             visible: scope.pinned && scope.view === "dashboard"
             MouseArea { anchors.fill: parent; onClicked: scope.view = "calendar" }
             Accessible.role: Accessible.Button; Accessible.name: "Open calendar, " + text
           }
+          MiniButton { anchors.left: parent.left; anchors.leftMargin: 16; anchors.bottom: parent.bottom; anchors.bottomMargin: 6; visible: scope.pinned && scope.view === "dashboard"; label: "⚙"; tip: "Settings"; onClicked: scope.view = "settings" }
           MouseArea {
             id: clockHit
             anchors.right: parent.right; anchors.bottom: parent.bottom
@@ -453,7 +506,7 @@ Item {
             height: scope.idleHeight + (44 - scope.idleHeight) * heroClock.progress
             enabled: !scope.pinned
             hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-            onEntered: { hoverTransfer.stop(); scope.hover = true }
+            onEntered: { if (root.preferences.hoverEnabled) { hoverTransfer.stop(); scope.hover = true } }
             onExited: if (scope.hover) hoverTransfer.restart()
             onClicked: { scope.pinned = true; root.readBrightness(); Qt.callLater(function() { keyFocus.forceActiveFocus() }) }
           }

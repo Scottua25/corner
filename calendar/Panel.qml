@@ -22,6 +22,7 @@ Panel {
   readonly property real preferredContentHeight: keyCatcher.implicitHeight
   property bool viewActive: false
   property var calendarData: null
+  signal weekStartRequested(string value)
   property string selectedKey: Model.keyForDate(new Date())
   signal backRequested()
   onViewActiveChanged: { if (viewActive) { refresh(); controller.show() } else close() }
@@ -180,7 +181,7 @@ Panel {
   function setWeekStart(day) {
     var next = Model.normalizedWeekStart(day, root.weekStart)
     if (next === root.weekStart) return
-    persistSettings({ weekStartDay: Model.weekStartSettingName(next) })
+    root.weekStartRequested(Model.weekStartSettingName(next))
   }
 
   function startEditingLife() {

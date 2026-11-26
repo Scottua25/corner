@@ -10,6 +10,8 @@ QtObject {
   property int syncMinutes: 15
   property date now: new Date()
   property var eventsByDate: ({})
+  property var calendars: []
+  property var hiddenCalendars: []
   property double lastSynced: 0
   property bool failed: false
   property int failureCount: 0
@@ -21,12 +23,12 @@ QtObject {
   property string processOutput: ""
 
   function dayKey(d) { return Qt.formatDate(d, "yyyy-MM-dd") }
-  function eventsForDay(key) { return eventsByDate[key] || [] }
+  function eventsForDay(key) { return (eventsByDate[key] || []).filter(function(event) { return root.hiddenCalendars.indexOf(event.calendar) < 0 }) }
   function findUpcoming() {
     let keys = Object.keys(eventsByDate).sort(), today = dayKey(now), nowMs = now.getTime()
     for (let key of keys) {
       if (key < today) continue
-      for (let event of eventsByDate[key]) {
+      for (let event of eventsForDay(key)) {
         let end = Date.parse(event.endIso)
         if (key === today && !event.allDay && Number.isFinite(end) && end < nowMs) continue
         return { date: key, event: event }
@@ -49,7 +51,13 @@ QtObject {
       if (events.length) result[key] = events
       if (count > 20000) break
     }
-    eventsByDate = result; lastSynced = Number(data.lastSynced) * 1000
+    let sources = []
+    if (Array.isArray(data.calendars)) for (let c of data.calendars.slice(0, 50)) {
+      if (!c || typeof c.name !== "string" || !c.name.length) continue
+      let name = c.name.slice(0, 100)
+      if (!sources.some(function(item) { return item.name === name })) sources.push({name: name, color: /^#[0-9a-fA-F]{6}$/.test(String(c.color)) ? c.color : "#4A90E2"})
+    }
+    calendars = sources; eventsByDate = result; lastSynced = Number(data.lastSynced) * 1000
   }
   function refresh() {
     if (!enabled || syncProcess.running) return
@@ -60,7 +68,7 @@ QtObject {
   onEnabledChanged: {
     syncTimer.stop()
     if (enabled) { cache.reload(); scheduleFromCache() }
-    else { if (syncing) syncProcess.running = false; eventsByDate = ({}); lastSynced = 0; failed = false; failureCount = 0 }
+    else { if (syncing) syncProcess.running = false; eventsByDate = ({}); calendars = []; lastSynced = 0; failed = false; failureCount = 0 }
   }
   onSyncMinutesChanged: { if (enabled && !syncing) scheduleFromCache() }
   Component.onCompleted: if (enabled) scheduleFromCache()

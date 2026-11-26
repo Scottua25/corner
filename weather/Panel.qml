@@ -50,8 +50,9 @@ Panel {
     saveCache(); nextRefreshDelay = refreshMinutes * 60000; refreshTimer.restart()
   }
   function invalidateCache() { report = null; dailyForecastReport = null; updatedAt = 0; lastFailure = false; if (cacheFile) cacheFile.reload() }
-  onCacheKeyChanged: invalidateCache()
+  onCacheKeyChanged: { invalidateCache(); startupRefresh.restart() }
   onCacheProviderChanged: { invalidateCache(); startupRefresh.restart() }
+  onRefreshMinutesChanged: startupRefresh.restart()
   property var savedLocation: ({ name: "", latitude: null, longitude: null })
   function applyLocation() { configuredLocationState = cornerLocation ? {name: cornerLocation, latitude: null, longitude: null} : savedLocation }
   onCornerLocationChanged: applyLocation()
