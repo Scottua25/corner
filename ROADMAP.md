@@ -9,13 +9,13 @@
 
 ## Next: calendar integration
 
-- Complete live visual and pointer testing of the calendar foundation and add explicit stale/authentication status. Verify scheduling, retries and shutdown under failure.
-- Implement calendar filters, details and create/edit/delete flows with destination calendar, all-day and time-zone support. Retain read-only and unsupported recurring-edit restrictions. Ensure conflict handling avoids silent overwrites and duplication.
-- Complete the remote-account security review and test iCloud, CalDAV and ICS with disposable accounts and a real Secret Service. Provision a Corner-owned Google OAuth application and validate browser authorization and sync; end users should not have to create their own Google Cloud projects. Google account support is currently limited to one account, and discovery currently imports all calendars before visibility filtering. Do not change personal events without explicit permission.
-- Configure accounts, enabled calendars, colors, defaults, interval, week start and upcoming-event preferences without storing secrets in settings or Git. Test external changes, offline state, authentication failures and resource consumption.
+- Live-test the guided private iCalendar flow with a user-controlled Google subscription and a working Secret Service; do not ask for the private URL in chat. Verify multiple feeds, refresh failures, cache persistence and Google feed latency.
+- Live-test the Google Calendar web-app detection and browser event draft, including time zones, all-day dates, long fields and event links. A browser draft is not a saved or synchronized event until the user saves it and the feed subsequently updates.
+- Validate iCloud and CalDAV with disposable accounts, review keyring migration/removal failure behavior, and implement native local/CalDAV event editing only after the read-only and browser flows are stable. Do not modify personal events without explicit permission.
+- Direct Google Calendar API/OAuth registration is intentionally not part of the product path. Legacy OAuth code remains isolated for compatibility, and legacy Google API sources are excluded from synchronization.
 
 ## Later
 
-- Implement and live-test the remaining five positions; the settings selector currently marks them unavailable. Add supported provider selection and configurable dismissal and control animations only when their behavior is implemented. Complete live visual and input testing of settings, workspace orientation and control ordering.
+- Implement and live-test the remaining five positions; the settings selector currently marks them unavailable. Add supported provider selection and configurable dismissal and control animations only when their behavior is implemented. Complete live visual and input testing of settings, workspace orientation, sidebar position and control ordering.
 - Improve native-panel interoperability and test back navigation, tray menus, weather caching failures, animations, fullscreen, theme changes and multiple monitors with real input.
 - Broader media, notifications, screenshots and other deferred Island features only after the core is stable.

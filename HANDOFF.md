@@ -1,6 +1,14 @@
 # Session handoff — 2026-11-25
 
-## Current state — account integration and layout
+## Current state — private feeds and browser calendar
+
+- `ba39729` adds a validated persistent Automatic/Left/Right setting for the vertical workspace sidebar. Automatic uses the implemented screen anchor (bottom-right today). IPC geometry checks exercised all three choices with the original settings restored.
+- `3295579` replaces the exposed Google OAuth flow with read-only iCal subscription setup. Private subscription and custom web-destination URLs use the existing keyring-only account path; local and CalDAV paths remain. Google API entries are skipped by sync, and legacy OAuth code remains isolated. Account settings explain how to obtain the Google secret iCal address; never ask the user to paste it into chat.
+- The calendar panel has Open Calendar, which prefers a matching Omarchy Google Calendar web-app desktop entry and otherwise opens the default browser. New event collects title, local date, start/end time, all-day, location and description, then opens an encoded Google Calendar draft. The user must save it in the browser; Corner does not claim it is saved. Feed retrieval status is distinct from event synchronization because Google controls feed update latency. Narrowly validated Google event links are clickable when present.
+- `TZ=America/New_York node tests/test_event_url.js`, `node tests/test_settings.js`, and fifteen Python calendar tests passed. They cover multiple mocked subscriptions, secure URL storage, preserved cache on failure, recurrence across DST, all-day events, link filtering and web-app detection. IPC testing opened the native event form and exercised sidebar geometry; QML parsing and runtime-log checks passed. No personal subscription or event was accessed, and no real Secret Service or remote provider was tested. Desktop automation was unavailable, so visual layout, pointer input, form typing and actual browser handoff need live testing.
+- Next: user-driven live test of a private Google subscription through Corner settings, with the URL entered directly into the application. Confirm real keyring behavior, feed retrieval and offline cache, then test browser event draft with disposable data. Do not edit personal calendar events without explicit permission. Continue native editing for local/CalDAV only after these paths are validated.
+
+## Earlier account integration and layout (historical; Google OAuth superseded)
 
 - `fcca4f6` makes settings height follow category content, moves vertical workspaces into an edge sidebar beside the dashboard, and aligns date typography and baseline with the clock. IPC geometry checks confirmed category targets change and a vertical sidebar is present beside the main controls. Pointer, text and visual animation checks require live testing.
 - `09beeba` adds an experimental one-shot account manager adapted from Chronica setup and Google OAuth, with stable opaque calendar IDs, local/ICS/CalDAV/iCloud discovery, Google client import and browser flow, account removal, color/visibility settings, and a reserved default writable selection. Discovery currently imports all calendars; visibility controls filter the display. Google authentication currently supports one account. Google has no Corner-owned OAuth client configured; an advanced personal-client import exists but is not the desired end-user experience. A project-owned application and its provisioning/verification are needed before one-click sign-in can work.
@@ -35,7 +43,7 @@
 
 Chronica source is based on upstream commit `e633b4a9c34db6a197255b8d14a6348b60807c59`. The staged Python code uses separate Corner XDG state/config paths, a distinct Secret Service namespace, an operation lock and one-shot CLI commands. Persistent `--serve` is disabled. Credential-store failure prevents saving supported password fields, and newly obtained Google access tokens are not written to the auth file. These changes and the upstream account, sync, conflict and secret-handling paths still require a security and integration review before use with real accounts. No user Google authentication was performed. Local tests passed create, cached read, edit, delete, persistence and failure to save a password without a credential store, using temporary directories. No personal events were modified.
 
-## Next session
+## Earlier next-session notes (superseded where Google OAuth is mentioned)
 
 First live-test the settings categories, scrolling, text entry, controls, reset confirmation, workspace layouts, calendar dots, day selection, agenda, dashboard card, refresh status and session-menu sizing. Implement and validate the other five positions before enabling them in settings. Test Super+Arrow and other window-management shortcuts, Escape and text fields in each panel; some shortcuts may not emit an observable Hyprland event, so document or resolve that limitation without duplicating bindings. Then continue calendar event details, filtering and editing against disposable local data. Review remote-provider authentication, credential handling and conflict semantics before enabling real accounts, and request user participation only when Google authorization is ready. Do not change personal events without explicit permission.
 
@@ -45,8 +53,9 @@ The calendar coordinator is opt-in and uses on-demand Python only; no calendar p
 
 ```sh
 node tests/test_settings.js
+TZ=America/New_York node tests/test_event_url.js
 python3 -m unittest discover -s tests -p 'test_calendar*.py' -v
-python3 -m py_compile calendar_backend/fetch-events.py calendar_backend/google-auth.py
+python3 -m py_compile calendar_backend/fetch-events.py calendar_backend/accounts.py calendar_backend/web_calendar.py
 omarchy-shell corner.bar status
 hyprctl monitors -j
 bash -n scripts/activate scripts/rollback
