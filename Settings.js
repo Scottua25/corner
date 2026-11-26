@@ -2,6 +2,18 @@
 function oneOf(value, choices, fallback) { return choices.indexOf(value) >= 0 ? value : fallback }
 function object(value) { return value && typeof value === "object" && !Array.isArray(value) ? value : {} }
 function string(value, fallback, limit) { return typeof value === "string" && value.length <= limit ? value : fallback }
+function valid(group, key, value) {
+  var path = group ? group + "." + key : key
+  var enums = { clockFormat: ["h:mm AP", "HH:mm"], animations: ["system", "off"], "workspace.orientation": ["horizontal", "vertical"], "workspace.mode": ["fixed", "dynamic"], "weather.units": ["system", "metric", "imperial"], "calendar.weekStart": ["locale", "monday", "sunday"] }
+  if (enums[path]) return enums[path].indexOf(value) >= 0
+  if (["hoverEnabled", "confirmPower", "controls.showWeather", "controls.showCalendar", "calendar.enabled", "calendar.showUpcoming", "indicators.persistent", "indicators.contextual"].indexOf(path) >= 0) return typeof value === "boolean"
+  if (path === "dateFormat") return typeof value === "string" && value.trim().length > 0 && value.length <= 120
+  if (path === "weather.location") return typeof value === "string" && value.length <= 160
+  if (path === "controls.order" || path === "controls.hidden") return Array.isArray(value) && value.every(function(x, i) { return ["wifi", "bluetooth", "caffeine", "dnd", "battery", "audio"].indexOf(x) >= 0 && value.indexOf(x) === i })
+  if (path === "calendar.hiddenCalendars") return Array.isArray(value) && value.length <= 50 && value.every(function(x, i) { return typeof x === "string" && x.length > 0 && x.length <= 100 && value.indexOf(x) === i })
+  var ranges = { "workspace.count": [1, 10], "weather.refreshMinutes": [5, 1440], "calendar.syncMinutes": [5, 1440], animationDuration: [0, 500], hoverExitDelay: [0, 2000] }
+  return !!ranges[path] && Number.isInteger(value) && value >= ranges[path][0] && value <= ranges[path][1]
+}
 function normalize(raw) {
   var v = object(raw), w = object(v.workspace), c = object(v.controls), cal = object(v.calendar), weather = object(v.weather), indicators = object(v.indicators);
   var ids = ["wifi", "bluetooth", "caffeine", "dnd", "battery", "audio"];
@@ -14,14 +26,22 @@ function normalize(raw) {
     workspaceOrientation: oneOf(w.orientation, ["horizontal", "vertical"], "horizontal"),
     workspaceMode: oneOf(w.mode, ["fixed", "dynamic"], "fixed"),
     controlOrder: idsOnly(c.order), hiddenControls: idsOnly(c.hidden),
+    showWeather: c.showWeather !== false, showCalendar: c.showCalendar !== false,
     calendarSource: string(cal.source, "default", 80),
     calendarEnabled: cal.enabled === true,
     calendarSyncMinutes: Number.isInteger(Number(cal.syncMinutes)) && Number(cal.syncMinutes) >= 5 && Number(cal.syncMinutes) <= 1440 ? Number(cal.syncMinutes) : 15,
+    calendarWeekStart: oneOf(cal.weekStart, ["locale", "monday", "sunday"], "locale"),
+    calendarShowUpcoming: cal.showUpcoming !== false,
+    calendarHidden: Array.isArray(cal.hiddenCalendars) ? cal.hiddenCalendars.filter(function(x, i) { return typeof x === "string" && x.length > 0 && x.length <= 100 && cal.hiddenCalendars.indexOf(x) === i }).slice(0, 50) : [],
     weatherProvider: string(weather.provider, "default", 80), weatherLocation: string(weather.location, "", 160),
     weatherUnits: oneOf(weather.units, ["system", "metric", "imperial"], "system"),
     weatherRefreshMinutes: Number.isInteger(Number(weather.refreshMinutes)) && Number(weather.refreshMinutes) >= 5 && Number(weather.refreshMinutes) <= 1440 ? Number(weather.refreshMinutes) : 30,
     persistentIndicators: typeof indicators.persistent === "boolean" ? indicators.persistent : true,
     contextualIndicators: typeof indicators.contextual === "boolean" ? indicators.contextual : true,
-    animations: oneOf(v.animations, ["system", "off"], "system")
+    animations: oneOf(v.animations, ["system", "off"], "system"),
+    animationDuration: Number.isInteger(Number(v.animationDuration)) && Number(v.animationDuration) >= 0 && Number(v.animationDuration) <= 500 ? Number(v.animationDuration) : 220,
+    hoverEnabled: v.hoverEnabled !== false,
+    hoverExitDelay: Number.isInteger(Number(v.hoverExitDelay)) && Number(v.hoverExitDelay) >= 0 && Number(v.hoverExitDelay) <= 2000 ? Number(v.hoverExitDelay) : 180,
+    confirmPower: v.confirmPower !== false
   };
 }
