@@ -88,6 +88,7 @@ Item {
       readonly property var weather: weatherView
       property bool pinned: false
       property bool hover: false
+      property bool focusPrimed: false
       readonly property bool awakeIndicator: !!root.idle && root.idle.stayAwake
       readonly property bool dndIndicator: !!root.notifications && root.notifications.doNotDisturb
       readonly property bool muteIndicator: !!root.sink && !!root.sink.audio && root.sink.audio.muted
@@ -128,6 +129,15 @@ Item {
       Component { id: submenuComponent; QsMenuOpener {} }
       QsMenuOpener { id: menuOpener; menu: scope.trayMenu }
       Timer { id: hoverTransfer; interval: 180; onTriggered: if (!pillHover.hovered && !clockHit.containsMouse) scope.hover = false }
+      // Match Omarchy KeyboardPanel: acquire focus on an already-mapped
+      // surface, then release the exclusive grab so Hyprland handles binds.
+      Timer { id: focusPrime; interval: 75; onTriggered: if (scope.pinned) scope.focusPrimed = true }
+      Connections {
+        target: Hyprland
+        function onRawEvent(event) {
+          if (scope.pinned && scope.focusPrimed && ["activewindowv2", "workspacev2", "focusedmonv2", "movewindowv2", "openwindow", "closewindow", "changefloatingmode", "fullscreen"].indexOf(event.name) >= 0) scope.closeAll()
+        }
+      }
       PanelWindow {
         id: win
         screen: scope.modelData
@@ -136,7 +146,7 @@ Item {
         color: "transparent"
         WlrLayershell.namespace: "corner-bar"
         WlrLayershell.layer: WlrLayer.Top
-        WlrLayershell.keyboardFocus: scope.pinned ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+        WlrLayershell.keyboardFocus: scope.pinned ? (scope.focusPrimed ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.Exclusive) : WlrKeyboardFocus.None
         mask: scope.pinned ? fullRegion : pillRegion
         Region { id: fullRegion; width: win.width; height: win.height }
         Region { id: pillRegion; item: surface }
@@ -442,7 +452,7 @@ Item {
           }
         }
         Item { id: keyFocus; focus: true; Keys.onEscapePressed: { if (scope.trayMenu) scope.backMenu(); else scope.closeAll() } }
-        Connections { target: scope; function onPinnedChanged() { if (scope.pinned) { powerView.refresh(); Qt.callLater(function() { keyFocus.forceActiveFocus() }) } } }
+        Connections { target: scope; function onPinnedChanged() { scope.focusPrimed = false; focusPrime.stop(); if (scope.pinned) { focusPrime.restart(); powerView.refresh(); Qt.callLater(function() { keyFocus.forceActiveFocus() }) } } }
       }
     }
   }
