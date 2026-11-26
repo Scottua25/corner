@@ -1,26 +1,16 @@
 # Session handoff — 2026-11-25
 
-## Latest interaction refinements
+## Current state — calendar foundation
 
-- `058148e` fixes the hover clock: Island's unconnected clock `TapHandler` was competing with Corner's idle-sized `MouseArea`. The existing Corner mouse target now tracks the interpolated idle/hover pill bounds and supplies its highlight; persistent idle indicators retain priority. The redundant hover nine-dot button was removed, with width calculated from the remaining QuickActions; the dashboard launcher is unchanged.
-- The revised plugin was activated by `omarchy restart shell`. `qmlformat` parsed both changed QML files; dashboard IPC open/close succeeded, no Corner QML errors or binding loops appeared in the new shell log, and Hyprland reported zero reserved space. The Island service remains stopped and the rollback snapshot and plugin link remain present. No graphical automation surface was available: the clock pill, interrupted animation, indicators and hover control clicks still need live pointer testing. The calendar backend was not changed.
-
-- `696a76e` derives a smaller idle height from the rendered clock, keeping the font size and screen-corner coordinates; idle indicators are vertically centered in the shorter surface.
-- `9e28f79` starts hover expansion only from the clock, retaining the expanded surface's 180 ms exit transfer delay. Active idle indicators remain separate click targets.
-- `3bd5edc` adds an embedded session menu with Omarchy lock, suspend, supported hibernate, logout, restart and shutdown commands. Logout, restart and shutdown require an in-panel confirmation. Hibernate and suspend availability follow Omarchy's menu checks, evaluated on opening. The workspace-row power button is aligned to the currently implemented right corner; its mirroring must follow the effective corner when alternative positions are implemented.
-- The updated checkout was activated with `omarchy restart shell` (a plugin rescan alone retained the previously loaded bar). QML parsed with `qmlformat`, scripts passed `bash -n`, and IPC opened each embedded view and closed back to dashboard. The running compositor reported zero reserved space after shell startup. The Island service remains stopped, the plugin symlink and rollback snapshot remain present. Rollback was not executed in this session.
-- The current shell log showed no Corner QML errors or binding loops during IPC checks. It did contain portal registration and socket peer-closed warnings from shell startup. The environment did not expose a desktop UI automation surface, so clock hover, indicator click/geometry, confirmation, keyboard/outside dismissal and visual animation require live user testing. No actual lock, sleep or disruptive power action was invoked.
-- The Chronica backend and calendar UI were not changed in this iteration. Resume calendar work as described below.
-
-## Current state
-
-The active checkout is `corner.bar` on Omarchy 4.5. The shell IPC responds, the plugin link points to this checkout, Island's service is stopped, and Hyprland reports `[0, 0, 0, 0]` reserved space. The ignored `shell-before-corner.json` backup exists. Run `./scripts/rollback` to restore the prior bar selection and restart Island; this was previously tested, but was not run again at this checkpoint. Never uninstall or overwrite the existing Island installation.
-
-The tested baseline includes a bottom-right clock and main interaction that the user reported working. The latest dashboard has compact sliders, side-by-side weather/calendar cards, split action/navigation pills, tray, and embedded management views. Most later visual and pointer interactions have only IPC/runtime checks, not automated visual testing. Current calendar UI is the Island month grid; it does not display events. The weather cache and backoff paths have not had a controlled offline/failure test.
+- `e1a4f48` sizes the session menu from its visible button and confirmation rows. The current bottom-right anchor and existing surface animation remain in use.
+- `4ab676b` switches from exclusive keyboard focus to Omarchy's 75 ms focus prime followed by on-demand focus; `a932d19` avoids dismissing on repeated active-window events caused by title changes. Hyprland workspace/focus and relevant window events dismiss Corner. This cannot guarantee dismissal for shortcuts that generate no subscribed Hyprland event (for example, some resize actions); physical Super-key handling, text entry and Escape need live testing. No user keybindings were duplicated or changed.
+- `bd4d6bb` connects the adapted Chronica backend to one shared asynchronous coordinator. The optional calendar shows colored event dots, a selected-day agenda, upcoming dashboard event, synchronization status and manual refresh. Cached events load when enabled. Sync runs on demand or at the configured interval, with overlap protection, a deadline and retry backoff; a failed source no longer overwrites the last complete cache. The enabled setting defaults to false. Enable with `calendar.enabled: true` and set `calendar.syncMinutes` in the existing external settings file if desired. No account setup or editing UI has been added.
+- Validation used disposable local events and temporary configuration. Three Python tests pass, including create/read/edit/delete and preservation of cached results after a failed sync. The running Corner instance loaded a disposable cached event on startup and exposed it as upcoming, opened the calendar view and completed a one-shot sync. The original settings were restored, in-memory events cleared and test files removed. Online providers and real accounts were not tested. The QML runner could not load Quickshell's built-in plugin outside its shell, so these checks do not prove visual rendering or pointer behavior.
+- Each dashboard and embedded panel was opened via IPC, and a Hyprland workspace dispatch dismissed it; the previous workspace was restored. This is not a physical-keyboard test. QML format parsing, Python compilation and runtime-log checks passed. The shell is running the revised checkout, zero screen space is reserved, Island remains installed and its service is stopped. The plugin link and ignored rollback snapshot exist; rollback was not run this session. Run `./scripts/rollback` to restore the previous bar and Island.
 
 ## Recent milestones
 
-- `9d42be4` stages the Chronica backend; it is **not connected or active**.
+- `9d42be4` stages the Chronica backend; `bd4d6bb` connects its optional local calendar foundation.
 - `7c4d2ca` reduces dashboard slider height.
 - `22e4faa` adds information cards and persistent weather cache.
 - `16df9d3` embeds the Island month calendar; `14f0008` embeds weather.
@@ -31,9 +21,9 @@ Chronica source is based on upstream commit `e633b4a9c34db6a197255b8d14a6348b608
 
 ## Next session
 
-Begin by connecting `calendar_backend/fetch-events.py` to the existing `calendar/Panel.qml` and dashboard through an asynchronous, one-shot operation coordinator. Use the cached output for immediate display. Do not use Chronica's persistent `Backend.qml` `--serve` workflow. Preserve a single-operation lock, add overlap protection, scheduling/backoff and explicit stale/offline/auth states; review conflict handling and secrets before enabling remote writes. Build and validate the event UI and complete disposable local end-to-end tests before preparing guided Google authorization. Request user participation only when Google Cloud setup or browser authorization is concretely ready.
+First live-test the calendar dots, day selection, agenda, dashboard card, refresh status and session-menu sizing. Test Super+Arrow and other window-management shortcuts, Escape and text fields in each panel; some shortcuts may not emit an observable Hyprland event, so document or resolve that limitation without duplicating bindings. Then continue calendar event details, filtering and editing against disposable local data. Review remote-provider authentication, credential handling and conflict semantics before enabling real accounts, and request user participation only when Google authorization is ready. Do not change personal events without explicit permission.
 
-No calendar backend process was left running after the prior tests. A five-second shell sample was approximately 3.8% CPU and 361 MB RSS; the earlier 0.5% figure was a lifetime average and is not a comparable before/after measurement. Collect comparable samples when the calendar is integrated.
+The calendar coordinator is opt-in and uses on-demand Python only; no calendar process should persist between operations. The current sync cache window is defined by Chronica (45 days back and 90 days forward). Calendar sources, event data and credentials remain outside Git. The previously recorded shell CPU/memory samples are not comparable; measure comparable idle samples when evaluating resource use.
 
 ## Useful checks
 
