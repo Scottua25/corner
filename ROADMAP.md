@@ -4,7 +4,7 @@
 
 - Native replacement bar, persistent masked surface and zero reservation; bottom-right clock, hover and dashboard.
 - Island-derived border, controls, indicators, dashboard cards and embedded network, Bluetooth, power, audio, weather and month-grid calendar views.
-- Local settings model; weather location, units, interval, in-memory and file cache; local rollback scripts and preserved Island installation.
+- Embedded categorized settings, validated atomic external settings persistence and preservation of unknown fields; working clock/date, workspaces, dashboard controls, calendar filters, weather, indicators and core behavior settings. Weather cache, local rollback scripts and Island installation are preserved.
 - Chronica backend connected to the optional calendar view through one-shot sync, cached events, a selected-day agenda, event dots and an upcoming-event card. Disposable local event lifecycle and cache-preservation tests pass; online accounts remain unreviewed.
 
 ## Next: calendar integration
@@ -16,6 +16,6 @@
 
 ## Later
 
-- Settings interface and implementation of the prepared six positions, workspace orientation/count/dynamic mode, control ordering and indicator visibility.
+- Implement and live-test the remaining five positions; the settings selector currently marks them unavailable. Add supported provider selection and configurable dismissal and control animations only when their behavior is implemented. Complete live visual and input testing of settings, workspace orientation and control ordering.
 - Improve native-panel interoperability and test back navigation, tray menus, weather caching failures, animations, fullscreen, theme changes and multiple monitors with real input.
 - Broader media, notifications, screenshots and other deferred Island features only after the core is stable.

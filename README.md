@@ -32,11 +32,12 @@ To restore the previous bar selection and start Island:
 
 Rollback restores only the previous `bar.id` from the backup, removes the link if it points to this checkout, rescans, and starts the Island service. It does not restore a complete snapshot of every desktop setting. This procedure was exercised during the prototype handover; verify the result in the running session.
 
-User preferences are outside the repository at `${XDG_CONFIG_HOME:-~/.config}/omarchy-corner/settings.json`. `clockFormat`, `dateFormat`, fixed workspace count and weather location/units/refresh interval are connected. Other normalized fields are preparation for future settings and are not all implemented. Calendar sync is opt-in: set `calendar.enabled` to `true` in that settings file, and optionally set `calendar.syncMinutes` (5–1440; default 15). Chronica calendar sources are stored separately in `${XDG_CONFIG_HOME:-~/.config}/omarchy-corner/calendars.json`, and its cache in `${XDG_STATE_HOME:-~/.local/state}/omarchy-corner/calendar/`. Account setup is not ready; do not use real remote accounts until the remaining security review. Keep credentials and personal data out of Git.
+User preferences are outside the repository at `${XDG_CONFIG_HOME:-~/.config}/omarchy-corner/settings.json`. The dashboard footer gear opens embedded settings for supported appearance, workspaces, controls, weather, calendar and behavior preferences. Changes are validated, saved atomically and applied live; reset preserves unrecognized fields. Bottom-right is the only implemented screen position; the other positions, weather provider selection, account connection and configurable panel dismissal are marked unavailable. Calendar visibility filters operate on source names, so identically named calendars share a visibility setting. Calendar sync is opt-in: set `calendar.enabled` to `true` in that settings file, and optionally set `calendar.syncMinutes` (5–1440; default 15). Chronica calendar sources are stored separately in `${XDG_CONFIG_HOME:-~/.config}/omarchy-corner/calendars.json`, and its cache in `${XDG_STATE_HOME:-~/.local/state}/omarchy-corner/calendar/`. Account setup is not ready; do not use real remote accounts until the remaining security review. Keep credentials and personal data out of Git.
 
 ## Validation
 
 ```sh
+node tests/test_settings.js
 python3 -m unittest discover -s tests -p test_calendar_local.py -v
 python3 -m py_compile calendar_backend/fetch-events.py calendar_backend/google-auth.py
 bash -n scripts/activate scripts/rollback

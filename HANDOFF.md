@@ -1,5 +1,12 @@
 # Session handoff — 2026-11-25
 
+## Current state — settings interface
+
+- `15e7145` extends and validates the external settings model; `b422c87` adds the embedded settings view and connects supported preferences. Open it with the dashboard footer gear or `omarchy-shell corner.bar settings`. Settings writes use `FileView.atomicWrites`, preserve unknown fields and reject invalid editable values. Reset asks for confirmation and removes known fields while preserving unknown ones.
+- Working controls cover 12/24-hour clock, date presets/custom format and live preview; fixed/dynamic horizontal or vertical workspace buttons (dynamic shows up to ten, including active); control visibility/order, card and indicator visibility; weather location, units and refresh; calendar enablement, interval, first day, upcoming card and source visibility; hover, surface morph timing and power confirmation. A calendar visibility filter is keyed by source name; identically named sources share visibility.
+- Only bottom-right positioning is implemented. The graphical selector marks the other five positions unavailable. Weather provider selection, account setup, default calendar destination and panel-dismissal preferences remain unavailable. The animation toggle affects Corner surface morphs; smaller control animations are not yet individually configurable. Do not present reserved fields as implemented.
+- Validation: `node tests/test_settings.js`, Python local-calendar tests, QML parsing and runtime logs passed. A temporary live test checked valid and invalid saves, rapid scalar edits, reset and preservation of an unknown field; the original settings were restored. Disposable local calendar data confirmed source visibility filtering and was removed. Settings IPC opened in the existing shell; Hyprland reported zero reserved space. No GUI automation surface was available, so visual layout, clicking and keyboard editing still require user testing. Island remains installed, its service is stopped, and the rollback snapshot remains available.
+
 ## Current state — calendar foundation
 
 - `e1a4f48` sizes the session menu from its visible button and confirmation rows. The current bottom-right anchor and existing surface animation remain in use.
@@ -21,13 +28,14 @@ Chronica source is based on upstream commit `e633b4a9c34db6a197255b8d14a6348b608
 
 ## Next session
 
-First live-test the calendar dots, day selection, agenda, dashboard card, refresh status and session-menu sizing. Test Super+Arrow and other window-management shortcuts, Escape and text fields in each panel; some shortcuts may not emit an observable Hyprland event, so document or resolve that limitation without duplicating bindings. Then continue calendar event details, filtering and editing against disposable local data. Review remote-provider authentication, credential handling and conflict semantics before enabling real accounts, and request user participation only when Google authorization is ready. Do not change personal events without explicit permission.
+First live-test the settings categories, scrolling, text entry, controls, reset confirmation, workspace layouts, calendar dots, day selection, agenda, dashboard card, refresh status and session-menu sizing. Implement and validate the other five positions before enabling them in settings. Test Super+Arrow and other window-management shortcuts, Escape and text fields in each panel; some shortcuts may not emit an observable Hyprland event, so document or resolve that limitation without duplicating bindings. Then continue calendar event details, filtering and editing against disposable local data. Review remote-provider authentication, credential handling and conflict semantics before enabling real accounts, and request user participation only when Google authorization is ready. Do not change personal events without explicit permission.
 
 The calendar coordinator is opt-in and uses on-demand Python only; no calendar process should persist between operations. The current sync cache window is defined by Chronica (45 days back and 90 days forward). Calendar sources, event data and credentials remain outside Git. The previously recorded shell CPU/memory samples are not comparable; measure comparable idle samples when evaluating resource use.
 
 ## Useful checks
 
 ```sh
+node tests/test_settings.js
 python3 -m unittest discover -s tests -p test_calendar_local.py -v
 python3 -m py_compile calendar_backend/fetch-events.py calendar_backend/google-auth.py
 omarchy-shell corner.bar status
