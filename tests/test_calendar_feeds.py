@@ -120,6 +120,9 @@ class CalendarFeedTest(unittest.TestCase):
                 self.assertEqual(accounts.fe.sync_all_events()['status'], 'success')
                 before = cache.read_bytes()
                 self.assertEqual(json.loads(before)['eventsByDate'], {})
+                body = b'BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:x\nDTSTART:20261101T090000\nRRULE:FREQ=DAILY;COUNT=4\nEND:VEVENT\nBEGIN:VEVENT\nUID:x\nRECURRENCE-ID;RANGE=THISANDFUTURE:20261102T090000\nDTSTART:20261102T120000\nEND:VEVENT\nEND:VCALENDAR\n'
+                self.assertEqual(accounts.fe.sync_all_events()['status'], 'error')
+                self.assertEqual(cache.read_bytes(), before)
                 with mock.patch.object(accounts.fe.urllib.request, 'urlopen', side_effect=OSError('offline')), mock.patch.object(accounts.fe.time, 'sleep'):
                     self.assertEqual(accounts.fe.sync_all_events()['status'], 'error')
                 self.assertEqual(cache.read_bytes(), before)
