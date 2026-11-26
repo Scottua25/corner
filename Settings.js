@@ -2,6 +2,14 @@
 function oneOf(value, choices, fallback) { return choices.indexOf(value) >= 0 ? value : fallback }
 function object(value) { return value && typeof value === "object" && !Array.isArray(value) ? value : {} }
 function string(value, fallback, limit) { return typeof value === "string" && value.length <= limit ? value : fallback }
+// QML signals can turn JavaScript arrays into QVariantList objects. Convert
+// only the known list-valued settings before applying the usual validation.
+function inputValue(group, key, value) {
+  var path = group ? group + "." + key : key
+  if (["controls.order", "controls.hidden", "calendar.hiddenCalendars"].indexOf(path) < 0 || Array.isArray(value)) return value
+  if (!value || typeof value !== "object" || !Number.isInteger(value.length) || value.length < 0 || value.length > 50) return value
+  return Array.from(value)
+}
 function valid(group, key, value) {
   var path = group ? group + "." + key : key
   var enums = { clockFormat: ["h:mm AP", "HH:mm"], animations: ["system", "off"], "workspace.orientation": ["horizontal", "vertical"], "workspace.sidebarPosition": ["automatic", "left", "right"], "workspace.mode": ["fixed", "dynamic"], "weather.units": ["system", "metric", "imperial"], "calendar.weekStart": ["locale", "monday", "sunday"] }

@@ -1,4 +1,9 @@
-# Session handoff — 2026-11-25
+# Session handoff — 2026-11-26
+
+## Current state — settings list validation
+
+- QML converts arrays carried by the settings change signal into Qt list objects. The settings validator rejected these, including calendar visibility changes, leaving a generic error visible when reopening settings. Known list-valued settings are now converted to JavaScript arrays before the same bounded validation. No actual calendar settings or data were changed during testing.
+- In the running shell, a temporary copy of the user's settings was used to open the Calendar category, hide and restore a calendar, and change dashboard control visibility; the changes saved successfully and the real settings file remained unchanged. The user confirmed the error disappeared after reload. Settings unit tests, QML parsing, rollback script syntax, zero reserved space and runtime warning checks passed. Testing used IPC rather than simulated pointer clicks; verify the visibility toggle interactively if needed.
 
 ## Current state — calendar integrity and agenda
 

@@ -36,6 +36,7 @@ Item {
   readonly property string settingsDirectory: (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config") + "/omarchy-corner"
   function updateSetting(group, key, value) {
     if (!settingsValid) { settingsError = "Fix the invalid settings file before saving"; return }
+    value = Settings.inputValue(group, key, value)
     if (!Settings.valid(group, key, value)) { settingsError = "Invalid setting value"; return }
     let next = JSON.parse(JSON.stringify(rawSettings))
     if (group) { if (!next[group] || typeof next[group] !== "object" || Array.isArray(next[group])) next[group] = {}; next[group][key] = value }
