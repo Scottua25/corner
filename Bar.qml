@@ -91,6 +91,7 @@ Item {
       property bool focusPrimed: false
       readonly property bool awakeIndicator: !!root.idle && root.idle.stayAwake
       readonly property bool dndIndicator: !!root.notifications && root.notifications.doNotDisturb
+      property var focusBaseline: null
       readonly property bool muteIndicator: !!root.sink && !!root.sink.audio && root.sink.audio.muted
       readonly property bool batteryIndicator: !!root.battery && root.battery.ready && root.battery.isLaptopBattery && (root.battery.state === UPowerDeviceState.Charging || (UPower.onBattery && root.battery.percentage <= 0.2))
       readonly property int indicatorCount: (awakeIndicator ? 1 : 0) + (dndIndicator ? 1 : 0) + (muteIndicator ? 1 : 0) + (batteryIndicator ? 1 : 0)
@@ -135,7 +136,10 @@ Item {
       Connections {
         target: Hyprland
         function onRawEvent(event) {
-          if (scope.pinned && scope.focusPrimed && ["activewindowv2", "workspacev2", "focusedmonv2", "movewindowv2", "openwindow", "closewindow", "changefloatingmode", "fullscreen"].indexOf(event.name) >= 0) scope.closeAll()
+          if (scope.pinned && scope.focusPrimed && ["workspacev2", "focusedmonv2", "movewindowv2", "openwindow", "closewindow", "changefloatingmode", "fullscreen"].indexOf(event.name) >= 0) scope.closeAll()
+        function onActiveToplevelChanged() {
+          if (scope.pinned && scope.focusPrimed && Hyprland.activeToplevel && Hyprland.activeToplevel !== scope.focusBaseline) scope.closeAll()
+        }
         }
       }
       PanelWindow {
@@ -452,7 +456,7 @@ Item {
           }
         }
         Item { id: keyFocus; focus: true; Keys.onEscapePressed: { if (scope.trayMenu) scope.backMenu(); else scope.closeAll() } }
-        Connections { target: scope; function onPinnedChanged() { scope.focusPrimed = false; focusPrime.stop(); if (scope.pinned) { focusPrime.restart(); powerView.refresh(); Qt.callLater(function() { keyFocus.forceActiveFocus() }) } } }
+        Connections { target: scope; function onPinnedChanged() { scope.focusPrimed = false; focusPrime.stop(); if (scope.pinned) { scope.focusBaseline = Hyprland.activeToplevel; focusPrime.restart(); powerView.refresh(); Qt.callLater(function() { keyFocus.forceActiveFocus() }) } else scope.focusBaseline = null } }
       }
     }
   }
