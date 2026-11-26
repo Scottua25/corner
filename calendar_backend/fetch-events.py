@@ -115,6 +115,11 @@ class NoDrainRedirectHandler(urllib.request.HTTPRedirectHandler):
         fp.close()
         return super().http_error_302(req, fp, code, msg, headers)
 
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urllib.parse.urlsplit(req.full_url).scheme == "https" and urllib.parse.urlsplit(newurl).scheme != "https":
+            raise urllib.error.HTTPError(req.full_url, code, "Refusing insecure redirect", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
     http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
 
 
@@ -303,8 +308,8 @@ SYNC_CACHE_DIR = os.path.join(STATE_DIR, "sync-cache")
 # secret-tool) when one runs. The JSON file then holds this marker instead.
 KEYRING_MARK = "@keyring"
 KEYRING_APP = "omarchy-corner-calendar"
-CALENDAR_SECRET_FIELDS = ("password", "jmapToken")
-GOOGLE_SECRET_FIELDS = ("refresh_token", "client_secret")
+CALENDAR_SECRET_FIELDS = ("username", "password", "jmapToken", "url", "caldavUrl", "jmapUrl")
+GOOGLE_SECRET_FIELDS = ("client_id", "refresh_token", "client_secret")
 # Windowed queries read this far past the window, so a cached answer still
 # covers the window as it moves forward during the next days.
 SYNC_REFRESH_MARGIN = timedelta(days=7)
@@ -349,7 +354,7 @@ def _secret_tool(args, value=None):
                               text=True, timeout=10, check=False)
     except (OSError, subprocess.SubprocessError):
         return None
-    return proc.stdout if proc.returncode == 0 else None
+    return proc.stdout.removesuffix("\n") if proc.returncode == 0 else None
 
 
 def stash_secrets(entry, fields, secret_id=None):
@@ -389,26 +394,30 @@ def reveal_secrets(entry, fields, secret_id=None):
     return out
 
 
-def forget_unused_secrets(calendars):
-    """Clear keyring items of calendars that were removed from the config."""
-    listing = _secret_tool(["search", "--all", "application", KEYRING_APP])
-    if not listing:
-        return
-    keep = {str(c.get("secretId")) for c in calendars if isinstance(c, dict) and c.get("secretId")}
-    keep.add("google")
-    for sid in set(re.findall(r"^attribute\.secret-id = (\S+)$", listing, re.M)) - keep:
-        _secret_tool(["clear", "application", KEYRING_APP, "secret-id", sid])
-
-
 def load_calendars():
     """calendars.json with its keyring secrets filled in, for the fetchers."""
     try:
-        calendars = safe_load_json(CONFIG_PATH, max_bytes=MAX_CONFIG_BYTES) or []
-    except Exception:
-        return []
+        calendars = safe_load_json(CONFIG_PATH, max_bytes=MAX_CONFIG_BYTES)
+    except Exception as exc:
+        raise RuntimeError("Calendar configuration could not be read") from exc
+    if calendars is None:
+        calendars = []
     if not isinstance(calendars, list):
-        return []
-    return [reveal_secrets(c, CALENDAR_SECRET_FIELDS) for c in calendars]
+        raise RuntimeError("Calendar configuration is invalid")
+    result = []
+    for c in calendars:
+        if not isinstance(c, dict):
+            continue
+        if any(isinstance(c.get(f), str) and c[f] not in ("", KEYRING_MARK) for f in CALENDAR_SECRET_FIELDS):
+            raise RuntimeError("Calendar credentials require secure migration")
+        revealed = reveal_secrets(c, CALENDAR_SECRET_FIELDS)
+        if any(c.get(f) == KEYRING_MARK and not revealed.get(f) for f in CALENDAR_SECRET_FIELDS):
+            raise RuntimeError("Calendar credential store is unavailable")
+        # Calendar details must not be sent to the optional upstream
+        # translation service without an explicit Corner feature/consent.
+        revealed["translateKorean"] = False
+        result.append(revealed)
+    return result
 
 
 def save_calendars(calendars):
@@ -424,7 +433,6 @@ def save_calendars(calendars):
                     raise ValueError("Credentials embedded in calendar URLs are not supported")
             stash_secrets(entry, CALENDAR_SECRET_FIELDS)
     write_secure_json(CONFIG_PATH, calendars, mode=0o600)
-    forget_unused_secrets(calendars)
 
 
 def migrate_secrets_to_keyring():
@@ -435,13 +443,23 @@ def migrate_secrets_to_keyring():
                 isinstance(c, dict) and any(isinstance(c.get(f), str) and c.get(f) not in ("", KEYRING_MARK)
                                             for f in CALENDAR_SECRET_FIELDS)
                 for c in calendars):
-            if any(stash_secrets(c, CALENDAR_SECRET_FIELDS) for c in calendars if isinstance(c, dict)):
+            changed = False
+            for c in calendars:
+                if isinstance(c, dict):
+                    changed = stash_secrets(c, CALENDAR_SECRET_FIELDS) or changed
+            if changed:
                 write_secure_json(CONFIG_PATH, calendars, mode=0o600)
         auth = safe_load_json(AUTH_FILE, max_bytes=MAX_CONFIG_BYTES)
-        if isinstance(auth, dict) and stash_secrets(auth, GOOGLE_SECRET_FIELDS, secret_id="google"):
-            write_secure_json(AUTH_FILE, auth, mode=0o600)
-    except Exception:
-        pass
+        if isinstance(auth, dict):
+            changed = stash_secrets(auth, GOOGLE_SECRET_FIELDS, secret_id="google")
+            if "access_token" in auth or "expires_at" in auth:
+                auth.pop("access_token", None)
+                auth.pop("expires_at", None)
+                changed = True
+            if changed:
+                write_secure_json(AUTH_FILE, auth, mode=0o600)
+    except Exception as exc:
+        raise RuntimeError("Credential store unavailable; secure migration failed") from exc
 
 
 def unfold_lines(raw_text):
@@ -1635,14 +1653,14 @@ def resolve_google_access_token():
     if not auth_data:
         return None, "missing", "no google-auth.json"
 
+    if auth_data.get("access_token") or any(isinstance(auth_data.get(f), str) and auth_data[f] not in ("", KEYRING_MARK) for f in GOOGLE_SECRET_FIELDS):
+        return None, "error", "Google credentials require secure migration"
     now = time.time()
-    if auth_data.get("access_token") and auth_data.get("expires_at", 0) > now + 60:
-        return auth_data["access_token"], "ok", ""
 
     # auth_data is written back as is, so it keeps the keyring markers.
     revealed = reveal_secrets(auth_data, GOOGLE_SECRET_FIELDS, secret_id="google")
     refresh_token = revealed.get("refresh_token")
-    client_id = auth_data.get("client_id")
+    client_id = revealed.get("client_id")
     client_secret = revealed.get("client_secret")
     if not refresh_token or not client_id or not client_secret:
         return None, "missing", "incomplete credentials"
@@ -1725,6 +1743,13 @@ def google_auth_summary():
     except Exception:
         return summary
     if not auth_d or not (auth_d.get("refresh_token") and auth_d.get("client_id")):
+        return summary
+    if any(auth_d.get(f) != KEYRING_MARK for f in GOOGLE_SECRET_FIELDS):
+        summary["state"] = "unavailable"
+        return summary
+    revealed = reveal_secrets(auth_d, GOOGLE_SECRET_FIELDS, secret_id="google")
+    if any(not revealed.get(f) for f in GOOGLE_SECRET_FIELDS):
+        summary["state"] = "unavailable"
         return summary
     if auth_d.get("refresh_error"):
         summary["state"] = "revoked"
@@ -2397,6 +2422,16 @@ def calendar_kind(cal_info):
     if str(cal_info.get("url") or "").strip():
         return "ics"
     return None
+
+
+def stable_calendar_id(cal_info):
+    """Use an opaque persisted ID; derive one for legacy entries without IDs."""
+    explicit = str(cal_info.get("id") or "")
+    if explicit:
+        return explicit[:128]
+    kind = calendar_kind(cal_info) or "unknown"
+    identity = str(cal_info.get("googleCalendarId") or cal_info.get("caldavUrl") or cal_info.get("url") or cal_info.get("name") or "")
+    return kind + ":" + hashlib.sha256(identity.encode("utf-8")).hexdigest()[:24]
 
 
 def fetch_calendar_item(cal_info, window_start, window_end):
@@ -3733,12 +3768,18 @@ def sync_all_events():
                 executor.submit(fetch_calendar_item, c, window_start, window_end)
                 for c in enabled_cals
             ]
-            for f in futures:
+            for f, configured_calendar in zip(futures, enabled_cals):
                 try:
                     res = f.result()
                     if isinstance(res, dict):
+                        calendar_id = stable_calendar_id(configured_calendar)
+                        for event in res.get("events", []):
+                            if isinstance(event, dict):
+                                event["calendarId"] = calendar_id
                         all_events.extend(res.get("events", []))
                         cal_statuses.append({
+                            "id": calendar_id,
+                            "accountId": str(configured_calendar.get("accountId") or calendar_id),
                             "name": res.get("name", "Calendar"),
                             "color": res.get("color", "#4A90E2"),
                             "type": res.get("type", "ical"),
@@ -3869,7 +3910,7 @@ def sync_all_events():
     try:
         write_secure_json(OUTPUT_PATH, output_data, mode=0o600, max_bytes=MAX_OUTPUT_JSON_BYTES)
     except Exception:
-        pass
+        return {"status": "error", "message": "Calendar cache could not be saved"}
     save_translation_cache()
 
     return {
@@ -3882,7 +3923,7 @@ def sync_all_events():
 def read_stdin_payload(max_bytes=MAX_CONFIG_BYTES):
     """Read JSON payload from stdin safely without blocking or deadlock."""
     try:
-        line = sys.stdin.readline()
+        line = sys.stdin.readline(max_bytes + 1)
         if line and line.strip():
             return line
     except Exception:
@@ -4018,7 +4059,9 @@ def main():
             arg = sys.argv[1]
             if arg == "--save-config":
                 try:
-                    raw_input = sys.argv[2] if len(sys.argv) > 2 else read_stdin_payload(MAX_CONFIG_BYTES)
+                    if len(sys.argv) > 2:
+                        raise ValueError("Payloads must be sent over stdin")
+                    raw_input = read_stdin_payload(MAX_CONFIG_BYTES)
                     if len(raw_input) > MAX_CONFIG_BYTES:
                         raise ValueError(f"Config payload exceeds maximum size of {MAX_CONFIG_BYTES} bytes")
                     print(json.dumps(save_config_command(json.loads(raw_input))))
@@ -4036,7 +4079,9 @@ def main():
                 sys.exit(0)
             elif arg in EVENT_COMMANDS:
                 try:
-                    raw_input = sys.argv[2] if len(sys.argv) > 2 else read_stdin_payload(MAX_CONFIG_BYTES)
+                    if len(sys.argv) > 2:
+                        raise ValueError("Payloads must be sent over stdin")
+                    raw_input = read_stdin_payload(MAX_CONFIG_BYTES)
                     if len(raw_input) > MAX_CONFIG_BYTES:
                         raise ValueError(f"Payload exceeds maximum size of {MAX_CONFIG_BYTES} bytes")
                     event_data = json.loads(raw_input)

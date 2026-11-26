@@ -6,4 +6,4 @@
 
 `calendar/` adapts the Island fork's Omarchy clock/calendar panel and model under the MIT licenses above.
 
-`calendar_backend/` adapts [Chronica](https://github.com/promaaa/sync-calendar-omarchy) at commit `e633b4a9c34db6a197255b8d14a6348b60807c59`; its MIT license and copyright notice are in `calendar_backend/LICENSE`.
+`calendar_backend/` adapts [Chronica](https://github.com/promaaa/sync-calendar-omarchy) at commit `e633b4a9c34db6a197255b8d14a6348b60807c59`, including its setup and Google authorization workflows; its MIT license and copyright notice are in `calendar_backend/LICENSE`.

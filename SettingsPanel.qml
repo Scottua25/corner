@@ -9,11 +9,21 @@ Item {
   property date previewTime: new Date()
   property string errorText: ""
   property var calendarSources: []
+  property var calendarAccounts: []
+  property bool calendarBusy: false
+  property string calendarMessage: ""
+  property string googleState: "missing"
+  property bool calendarSyncFailed: false
+  property string accountProvider: "google"
+  property string reauthAccount: ""
+  property string pendingRemoval: ""
   property string category: "Appearance"
   property bool resetting: false
   readonly property real preferredContentHeight: tabs.implicitHeight + 8 + contents.implicitHeight
   signal change(string group, string key, var value)
   signal resetRequested()
+  signal accountRequest(string action, var data)
+  onCategoryChanged: if (category === "Calendar") accountRequest("list", {})
   readonly property color ink: Commons.Color.foreground
   readonly property color accent: Commons.Color.accent
   readonly property var controlIds: ["wifi", "bluetooth", "caffeine", "dnd", "battery", "audio"]
@@ -25,7 +35,18 @@ Item {
   function controlLabel(id) { return ({wifi:"Wi-Fi", bluetooth:"Bluetooth", caffeine:"Caffeine", dnd:"Do Not Disturb", battery:"Battery", audio:"Audio"})[id] || id }
   function toggleControl(id) { let a = (preferences.hiddenControls || []).slice(), i = a.indexOf(id); if (i < 0) a.push(id); else a.splice(i, 1); change("controls", "hidden", a) }
   function moveControl(id, delta) { let a = orderedIds.slice(), i = a.indexOf(id), j = i + delta; if (j < 0 || j >= a.length) return; a[i] = a[j]; a[j] = id; change("controls", "order", a) }
-  function toggleCalendar(name) { let a = (preferences.calendarHidden || []).slice(), i = a.indexOf(name); if (i < 0) a.push(name); else a.splice(i, 1); change("calendar", "hiddenCalendars", a) }
+  function toggleCalendar(item) {
+    let a = (preferences.calendarHidden || []).slice(), legacy = a.indexOf(item.name), i = a.indexOf(item.id)
+    if (legacy >= 0) { a.splice(legacy, 1); for (let c of calendarSources) if (c.name === item.name && c.id !== item.id && a.indexOf(c.id) < 0) a.push(c.id) }
+    else if (i < 0) a.push(item.id); else a.splice(i, 1)
+    change("calendar", "hiddenCalendars", a)
+  }
+  function connectionLabel(id) {
+    if (!preferences.calendarEnabled) return "Sync disabled"
+    if (calendarSyncFailed) return "Sync needs attention"
+    let source = calendarSources.find(function(c) { return c.id === id })
+    return source && source.status === "ok" ? "Connected" : "Not synced"
+  }
 
   component Label: Text { textFormat: Text.PlainText; color: root.ink; font.pixelSize: 12; elide: Text.ElideRight }
   component Note: Text { width: parent.width; textFormat: Text.PlainText; color: Qt.alpha(root.ink, 0.6); font.pixelSize: 11; wrapMode: Text.WordWrap }
@@ -59,13 +80,14 @@ Item {
   }
   component Input: Column {
     id: input
-    property string label: ""; property string value: ""; property int limit: 120; property bool numeric: false
+    property string label: ""; property string value: ""; property int limit: 120; property bool numeric: false; property bool secret: false
+    property alias text: field.text
     signal submitted(string value)
     width: parent.width; spacing: 4
     Label { width: parent.width; text: input.label }
     Rectangle {
       width: parent.width; height: 32; radius: 6; color: Qt.alpha(root.ink, 0.08); border.width: field.activeFocus ? 1 : 0; border.color: root.accent
-      TextInput { id: field; anchors.fill: parent; anchors.margins: 7; color: root.ink; font.pixelSize: 12; text: input.value; selectByMouse: true; maximumLength: input.limit; inputMethodHints: input.numeric ? Qt.ImhDigitsOnly : Qt.ImhNone; clip: true; onEditingFinished: if (text !== input.value) input.submitted(text) }
+      TextInput { id: field; anchors.fill: parent; anchors.margins: 7; color: root.ink; font.pixelSize: 12; text: input.value; selectByMouse: true; maximumLength: input.limit; echoMode: input.secret ? TextInput.Password : TextInput.Normal; inputMethodHints: input.numeric ? Qt.ImhDigitsOnly : input.secret ? Qt.ImhSensitiveData | Qt.ImhNoPredictiveText : Qt.ImhNone; clip: true; onEditingFinished: if (text !== input.value) input.submitted(text) }
     }
   }
 
@@ -147,9 +169,48 @@ Item {
           Label { text: "Calendar visibility"; font.bold: true }
           Note { visible: root.calendarSources.length === 0; text: "No synchronized calendar sources available." }
           Repeater { model: root.calendarSources
-            Toggle { required property var modelData; label: modelData.name; checked: root.preferences.calendarHidden.indexOf(modelData.name) < 0; onChanged: root.toggleCalendar(modelData.name) }
+            Toggle { required property var modelData; label: modelData.name + " · " + String(modelData.provider || "calendar") + " " + String(modelData.id).slice(-4); checked: root.preferences.calendarHidden.indexOf(modelData.id) < 0 && root.preferences.calendarHidden.indexOf(modelData.name) < 0; onChanged: root.toggleCalendar(modelData) }
           }
-          Note { text: "Visibility affects the agenda, event markers and card. Calendars with the same name share visibility. Account connection and default destination are not available yet; remote accounts require a security review." }
+          Note { text: "Visibility affects the agenda, event markers and card." }
+          Label { text: "Accounts"; font.bold: true }
+          Note { visible: root.calendarMessage !== ""; text: root.calendarMessage }
+          Choice { label: "Add account"; values: ["google", "icloud", "caldav", "ics", "local"]; labels: ["Google", "iCloud", "CalDAV", "ICS", "Local"]; current: root.accountProvider; onChanged: value => { root.accountProvider = value; root.reauthAccount = "" } }
+          Note { visible: root.accountProvider !== "local"; text: "Remote account connections are experimental and have not yet been tested against a live provider." }
+          Note { visible: root.accountProvider === "google"; text: "Google sign-in needs a Corner-owned OAuth application. A project owner can import a Desktop client below until a shared application is available." }
+          Note { visible: !!root.reauthAccount; text: "Enter updated credentials for the selected CalDAV account." }
+          Input { id: clientPath; visible: root.accountProvider === "google"; label: "Desktop OAuth client file (advanced)"; value: ""; limit: 1024 }
+          Input { id: accountName; visible: root.accountProvider === "ics" || root.accountProvider === "local"; label: "Calendar name"; value: ""; limit: 100 }
+          Input { id: accountUrl; visible: root.accountProvider === "ics" || (root.accountProvider === "caldav" && !root.reauthAccount); label: root.accountProvider === "ics" ? "Private subscription URL" : "CalDAV server URL"; value: ""; limit: 4096; secret: true }
+          Input { id: accountUser; visible: root.accountProvider === "icloud" || root.accountProvider === "caldav"; label: "Account username"; value: ""; limit: 256; secret: true }
+          Input { id: accountPassword; visible: root.accountProvider === "icloud" || root.accountProvider === "caldav"; label: "App-specific password"; value: ""; limit: 1024; secret: true }
+          Press {
+            label: root.calendarBusy ? "Working…" : root.accountProvider === "google" || root.reauthAccount ? "Connect / reauthenticate" : "Add calendar"
+            enabled: !root.calendarBusy && (root.accountProvider !== "google" || clientPath.text.length > 0 || root.googleState === "ok" || root.googleState === "revoked")
+            onClicked: {
+              let data = {name: accountName.text, url: accountUrl.text, username: accountUser.text, password: accountPassword.text, provider: root.accountProvider, clientPath: clientPath.text, accountId: root.reauthAccount}
+              let action = root.accountProvider === "google" ? "google_connect" : root.reauthAccount ? "reauth_caldav" : root.accountProvider === "local" ? "add_local" : root.accountProvider === "ics" ? "add_ics" : "add_caldav"
+              root.accountRequest(action, data)
+              root.reauthAccount = ""
+              accountUrl.text = ""; accountUser.text = ""; accountPassword.text = ""; clientPath.text = ""
+            }
+          }
+          Press { visible: !!root.reauthAccount; label: "Cancel reauthentication"; onClicked: root.reauthAccount = "" }
+          Note { visible: root.calendarAccounts.length === 0; text: "No connected calendar accounts." }
+          Repeater { model: root.calendarAccounts
+            Column {
+              required property var modelData
+              width: parent.width; spacing: 4
+              Label { width: parent.width; text: modelData.name + " · " + modelData.provider + " · " + root.connectionLabel(modelData.id) }
+              Row { spacing: 5
+                Press { label: root.pendingRemoval === modelData.accountId ? "Confirm removal" : "Remove account"; enabled: !root.calendarBusy; onClicked: { if (root.pendingRemoval === modelData.accountId) { root.accountRequest("remove", {accountId: modelData.accountId}); root.pendingRemoval = "" } else root.pendingRemoval = modelData.accountId } }
+                Press { visible: modelData.writable; label: root.preferences.calendarDefaultId === modelData.id ? "Default" : "Set default"; onClicked: root.change("calendar", "defaultCalendarId", modelData.id) }
+                Rectangle { width: 12; height: 12; radius: 6; color: modelData.color; anchors.verticalCenter: parent.verticalCenter }
+                Press { label: "Color"; enabled: !root.calendarBusy; onClicked: { let colors = ["#4A90E2", "#a6e3a1", "#f5c211", "#e01b24", "#6d4aff"]; let i = colors.indexOf(modelData.color); root.accountRequest("color", {id: modelData.id, color: colors[(i + 1) % colors.length]}) } }
+              }
+              Press { visible: modelData.provider === "caldav"; label: "Reauthenticate"; enabled: !root.calendarBusy; onClicked: { root.accountProvider = "caldav"; root.reauthAccount = modelData.accountId; settingsScroll.contentY = 0 } }
+            }
+          }
+          Note { text: "Removal affects all calendars in an account. Default destination is reserved for future event editing. Credentials and private URLs require the system credential store." }
         }
         Column {
           width: parent.width; spacing: 8; visible: root.category === "Behavior"

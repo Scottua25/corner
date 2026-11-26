@@ -9,8 +9,9 @@ function valid(group, key, value) {
   if (["hoverEnabled", "confirmPower", "controls.showWeather", "controls.showCalendar", "calendar.enabled", "calendar.showUpcoming", "indicators.persistent", "indicators.contextual"].indexOf(path) >= 0) return typeof value === "boolean"
   if (path === "dateFormat") return typeof value === "string" && value.trim().length > 0 && value.length <= 120
   if (path === "weather.location") return typeof value === "string" && value.length <= 160
+  if (path === "calendar.defaultCalendarId") return typeof value === "string" && value.length <= 128
   if (path === "controls.order" || path === "controls.hidden") return Array.isArray(value) && value.every(function(x, i) { return ["wifi", "bluetooth", "caffeine", "dnd", "battery", "audio"].indexOf(x) >= 0 && value.indexOf(x) === i })
-  if (path === "calendar.hiddenCalendars") return Array.isArray(value) && value.length <= 50 && value.every(function(x, i) { return typeof x === "string" && x.length > 0 && x.length <= 100 && value.indexOf(x) === i })
+  if (path === "calendar.hiddenCalendars") return Array.isArray(value) && value.length <= 50 && value.every(function(x, i) { return typeof x === "string" && x.length > 0 && x.length <= 128 && value.indexOf(x) === i })
   var ranges = { "workspace.count": [1, 10], "weather.refreshMinutes": [5, 1440], "calendar.syncMinutes": [5, 1440], animationDuration: [0, 500], hoverExitDelay: [0, 2000] }
   return !!ranges[path] && Number.isInteger(value) && value >= ranges[path][0] && value <= ranges[path][1]
 }
@@ -32,7 +33,8 @@ function normalize(raw) {
     calendarSyncMinutes: Number.isInteger(Number(cal.syncMinutes)) && Number(cal.syncMinutes) >= 5 && Number(cal.syncMinutes) <= 1440 ? Number(cal.syncMinutes) : 15,
     calendarWeekStart: oneOf(cal.weekStart, ["locale", "monday", "sunday"], "locale"),
     calendarShowUpcoming: cal.showUpcoming !== false,
-    calendarHidden: Array.isArray(cal.hiddenCalendars) ? cal.hiddenCalendars.filter(function(x, i) { return typeof x === "string" && x.length > 0 && x.length <= 100 && cal.hiddenCalendars.indexOf(x) === i }).slice(0, 50) : [],
+    calendarDefaultId: string(cal.defaultCalendarId, "", 128),
+    calendarHidden: Array.isArray(cal.hiddenCalendars) ? cal.hiddenCalendars.filter(function(x, i) { return typeof x === "string" && x.length > 0 && x.length <= 128 && cal.hiddenCalendars.indexOf(x) === i }).slice(0, 50) : [],
     weatherProvider: string(weather.provider, "default", 80), weatherLocation: string(weather.location, "", 160),
     weatherUnits: oneOf(weather.units, ["system", "metric", "imperial"], "system"),
     weatherRefreshMinutes: Number.isInteger(Number(weather.refreshMinutes)) && Number(weather.refreshMinutes) >= 5 && Number(weather.refreshMinutes) <= 1440 ? Number(weather.refreshMinutes) : 30,

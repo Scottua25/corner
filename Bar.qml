@@ -46,7 +46,7 @@ Item {
     if (!settingsValid) return
     let next = JSON.parse(JSON.stringify(rawSettings))
     for (let key of ["position", "clockFormat", "dateFormat", "animations", "animationDuration", "hoverEnabled", "hoverExitDelay", "confirmPower"]) delete next[key]
-    let keys = { workspace: ["count", "orientation", "mode"], controls: ["order", "hidden", "showWeather", "showCalendar"], calendar: ["source", "enabled", "syncMinutes", "weekStart", "showUpcoming", "hiddenCalendars"], weather: ["provider", "location", "units", "refreshMinutes"], indicators: ["persistent", "contextual"] }
+    let keys = { workspace: ["count", "orientation", "mode"], controls: ["order", "hidden", "showWeather", "showCalendar"], calendar: ["source", "enabled", "syncMinutes", "weekStart", "showUpcoming", "hiddenCalendars", "defaultCalendarId"], weather: ["provider", "location", "units", "refreshMinutes"], indicators: ["persistent", "contextual"] }
     for (let group in keys) if (next[group] && typeof next[group] === "object" && !Array.isArray(next[group])) for (let key of keys[group]) delete next[group][key]
     rawSettings = next; preferences = Settings.normalize(next); settingsSave.restart()
   }
@@ -472,7 +472,7 @@ Item {
               MiniButton { label: "‹"; tip: "Back to dashboard"; onClicked: scope.view = "dashboard" }
               Text { anchors.verticalCenter: parent.verticalCenter; text: "Settings"; textFormat: Text.PlainText; color: root.ink; font.pixelSize: 15; font.bold: true }
             }
-            SettingsPanel { id: settingsView; width: parent.width; height: Math.max(0, parent.height - 44); preferences: root.preferences; calendarSources: calendarBackend.calendars; previewTime: clock.date; version: root.manifest && root.manifest.version ? root.manifest.version : "0.1.0"; errorText: root.settingsError; onChange: (group, key, value) => root.updateSetting(group, key, value); onResetRequested: root.resetSettings() }
+            SettingsPanel { id: settingsView; width: parent.width; height: Math.max(0, parent.height - 44); preferences: root.preferences; calendarSources: calendarBackend.availableCalendars; calendarAccounts: calendarBackend.accountItems; calendarBusy: calendarBackend.accountBusy; calendarMessage: calendarBackend.accountMessage; googleState: calendarBackend.googleState; calendarSyncFailed: calendarBackend.failed; previewTime: clock.date; version: root.manifest && root.manifest.version ? root.manifest.version : "0.1.0"; errorText: root.settingsError; onChange: (group, key, value) => root.updateSetting(group, key, value); onResetRequested: root.resetSettings(); onAccountRequest: (action, data) => calendarBackend.accountRequest(action, data) }
           }
           QtObject {
             id: networkBar

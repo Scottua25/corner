@@ -169,8 +169,13 @@ def find_downloaded_client():
 
 
 def load_saved_auth():
-    return backend.reveal_secrets(safe_load_json(AUTH_FILE, max_bytes=MAX_CONFIG_BYTES) or {},
-                                  backend.GOOGLE_SECRET_FIELDS, secret_id="google")
+    entry = safe_load_json(AUTH_FILE, max_bytes=MAX_CONFIG_BYTES) or {}
+    if any(isinstance(entry.get(f), str) and entry[f] not in ("", backend.KEYRING_MARK) for f in backend.GOOGLE_SECRET_FIELDS):
+        raise RuntimeError("Google credentials require secure migration")
+    result = backend.reveal_secrets(entry, backend.GOOGLE_SECRET_FIELDS, secret_id="google")
+    if any(entry.get(f) == backend.KEYRING_MARK and not result.get(f) for f in backend.GOOGLE_SECRET_FIELDS):
+        raise RuntimeError("Google credential store is unavailable")
+    return result
 
 
 def authorize(client_id, client_secret):
@@ -201,14 +206,8 @@ def authorize(client_id, client_secret):
     server = HTTPServer(("127.0.0.1", PORT), OAuthCallbackHandler)
     server.timeout = 600
     try:
-        print("Opening your browser to sign in to Google.")
-        print("If nothing opens, visit:")
-        print(auth_url)
-        print()
-        print('If Google says it "hasn\'t verified this app", that is your own app:')
-        print("click Advanced, then Go to <your app name>, then Continue.")
-        webbrowser.open(auth_url)
-        print("Waiting for you to finish in the browser (10 minutes max)...")
+        if not webbrowser.open(auth_url):
+            raise RuntimeError("Unable to open the browser for Google authorization")
         deadline = time.monotonic() + server.timeout
         while not auth_code and not auth_failed and time.monotonic() < deadline:
             server.timeout = max(1, deadline - time.monotonic())
@@ -223,7 +222,7 @@ def authorize(client_id, client_secret):
         tokens = exchange_code_for_tokens(client_id, client_secret, auth_code, code_verifier)
     except Exception as e:
         raise RuntimeError(f"Failed to exchange tokens: {e}") from e
-    refresh_token = tokens.get("refresh_token") or existing_auth.get("refresh_token")
+    refresh_token = tokens.get("refresh_token") or (existing_auth.get("refresh_token") if existing_auth.get("client_id") == client_id else None)
     if not refresh_token:
         raise RuntimeError("No refresh token returned. Remove the app's access in your Google Account and try again.")
 
@@ -239,38 +238,22 @@ def authorize(client_id, client_secret):
 
 
 def main():
-    existing_auth = load_saved_auth()
-    client_id = os.environ.get("GOOGLE_CLIENT_ID", "") or existing_auth.get("client_id", "")
-    client_secret = os.environ.get("GOOGLE_CLIENT_SECRET", "") or existing_auth.get("client_secret", "")
-
-    if len(sys.argv) >= 3:
-        client_id = sys.argv[1].strip()
-        client_secret = sys.argv[2].strip()
-
-    if not client_id or not client_secret:
-        found = find_downloaded_client()
-        if found:
-            client_id, client_secret, fname = found
-            print(f"Found and loaded Google OAuth credentials from: ~/Downloads/{fname}")
-
-    if not client_id or not client_secret:
-        print("No Google client saved yet. Run the guided setup instead:")
-        print(f"  python3 {os.path.join(os.path.dirname(os.path.abspath(__file__)), 'setup.py')}")
-        sys.exit(1)
-
-    try:
-        authorize(client_id, client_secret)
-    except RuntimeError as e:
-        print("Error:", e)
-        sys.exit(1)
-    print("\nSUCCESS! Google OAuth credentials saved to:")
-    print(f"  {AUTH_FILE}")
-    print()
-    print("Tip: if this login stops working after about 7 days, your OAuth app is")
-    print("still in 'Testing' publishing status. In Google Cloud Console open")
-    print("Google Auth Platform -> Audience and click 'Publish app' (In production).")
-    print("Refresh tokens then stop expiring and you will not need to sign in again.")
+    # Credentials are accepted only over stdin, never from arguments or env.
+    if len(sys.argv) != 1:
+        raise RuntimeError("Command-line credentials are not accepted")
+    payload = json.loads(sys.stdin.readline(MAX_CONFIG_BYTES + 1))
+    path = str(payload.get("clientPath") or "")
+    client = safe_load_json(path, max_bytes=MAX_CONFIG_BYTES) if path else None
+    installed = client.get("installed", {}) if isinstance(client, dict) else {}
+    if not installed.get("client_id") or not installed.get("client_secret"):
+        raise RuntimeError("Select a Desktop OAuth client JSON file")
+    authorize(installed["client_id"], installed["client_secret"])
+    print(json.dumps({"status": "success"}))
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception:
+        print(json.dumps({"status": "error", "message": "Google authorization failed"}))
+        sys.exit(1)

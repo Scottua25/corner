@@ -11,6 +11,19 @@ QtObject {
   property date now: new Date()
   property var eventsByDate: ({})
   property var calendars: []
+  property var accountItems: []
+  readonly property var availableCalendars: {
+    let merged = accountItems.map(function(c) { return Object.assign({}, c) })
+    for (let item of calendars) { let found = merged.find(function(c) { return c.id === item.id }); if (found) found.status = item.status; else merged.push(item) }
+    return merged
+  }
+  property string accountMessage: ""
+  property string googleState: "missing"
+  property string accountPayload: ""
+  property string accountAction: ""
+  property string accountOutput: ""
+  property bool pendingAccountSync: false
+  readonly property bool accountBusy: accountProcess.running
   property var hiddenCalendars: []
   property double lastSynced: 0
   property bool failed: false
@@ -23,7 +36,7 @@ QtObject {
   property string processOutput: ""
 
   function dayKey(d) { return Qt.formatDate(d, "yyyy-MM-dd") }
-  function eventsForDay(key) { return (eventsByDate[key] || []).filter(function(event) { return root.hiddenCalendars.indexOf(event.calendar) < 0 }) }
+  function eventsForDay(key) { return (eventsByDate[key] || []).filter(function(event) { return root.hiddenCalendars.indexOf(event.calendarId) < 0 && root.hiddenCalendars.indexOf(event.calendar) < 0 }) }
   function findUpcoming() {
     let keys = Object.keys(eventsByDate).sort(), today = dayKey(now), nowMs = now.getTime()
     for (let key of keys) {
@@ -46,7 +59,7 @@ QtObject {
       let events = []
       for (let e of source[key]) {
         if (!e || typeof e !== "object" || ++count > 20000) break
-        events.push({ title: String(e.title || "Untitled event").slice(0, 200), calendar: String(e.calendar || "Calendar").slice(0, 100), color: /^#[0-9a-fA-F]{6}$/.test(String(e.color)) ? e.color : "#4A90E2", allDay: !!e.allDay, startTime: String(e.startTime || "").slice(0, 20), endTime: String(e.endTime || "").slice(0, 20), endIso: String(e.endIso || "").slice(0, 64) })
+        events.push({ title: String(e.title || "Untitled event").slice(0, 200), calendar: String(e.calendar || "Calendar").slice(0, 100), calendarId: String(e.calendarId || "").slice(0, 128), color: /^#[0-9a-fA-F]{6}$/.test(String(e.color)) ? e.color : "#4A90E2", allDay: !!e.allDay, startTime: String(e.startTime || "").slice(0, 20), endTime: String(e.endTime || "").slice(0, 20), endIso: String(e.endIso || "").slice(0, 64) })
       }
       if (events.length) result[key] = events
       if (count > 20000) break
@@ -55,16 +68,23 @@ QtObject {
     if (Array.isArray(data.calendars)) for (let c of data.calendars.slice(0, 50)) {
       if (!c || typeof c.name !== "string" || !c.name.length) continue
       let name = c.name.slice(0, 100)
-      if (!sources.some(function(item) { return item.name === name })) sources.push({name: name, color: /^#[0-9a-fA-F]{6}$/.test(String(c.color)) ? c.color : "#4A90E2"})
+      let id = String(c.id || name).slice(0, 128)
+      if (!sources.some(function(item) { return item.id === id })) sources.push({id: id, name: name, provider: String(c.type || "calendar").slice(0, 30), status: c.status === "ok" ? "ok" : "error", color: /^#[0-9a-fA-F]{6}$/.test(String(c.color)) ? c.color : "#4A90E2"})
     }
     calendars = sources; eventsByDate = result; lastSynced = Number(data.lastSynced) * 1000
   }
   function refresh() {
-    if (!enabled || syncProcess.running) return
+    if (!enabled || syncProcess.running || accountBusy) return
     syncTimer.stop(); processOutput = ""; syncProcess.running = true
   }
   function schedule(delay) { if (enabled) { syncTimer.interval = Math.max(1000, delay); syncTimer.restart() } }
   function scheduleFromCache() { schedule(lastSynced ? Math.max(1000, lastSynced + syncMinutes * 60000 - Date.now()) : 1000) }
+  function accountRequest(action, data) {
+    if (accountBusy || syncing) { accountMessage = "A calendar operation is already in progress"; return }
+    let request = data || {}; request.action = action
+    accountAction = action; accountPayload = JSON.stringify(request) + "\n"; accountOutput = ""; accountMessage = ""
+    syncTimer.stop(); accountProcess.running = true
+  }
   onEnabledChanged: {
     syncTimer.stop()
     if (enabled) { cache.reload(); scheduleFromCache() }
@@ -80,6 +100,28 @@ QtObject {
   }
   property Timer syncTimer: Timer { onTriggered: root.refresh() }
   property Timer syncDeadline: Timer { interval: 120000; onTriggered: if (root.syncing) syncProcess.running = false }
+  property Timer accountDeadline: Timer { interval: root.accountAction === "google_connect" ? 660000 : 120000; onTriggered: if (root.accountBusy) accountProcess.running = false }
+  property Process accountProcess: Process {
+    command: ["python3", decodeURIComponent(String(Qt.resolvedUrl("../calendar_backend/accounts.py")).replace(/^file:\/\//, ""))]
+    stdinEnabled: true
+    onStarted: { write(root.accountPayload); root.accountPayload = ""; accountDeadline.restart() }
+    stdout: StdioCollector { onStreamFinished: root.accountOutput = text }
+    onExited: function(code) {
+      accountDeadline.stop(); root.accountPayload = ""
+      let reply = null
+      try { reply = JSON.parse(root.accountOutput) } catch(e) {}
+      let ok = code === 0 && reply && reply.status === "success"
+      if (!ok) root.accountMessage = "Operation failed. Check the account, network and credential store."
+      else {
+        if (Array.isArray(reply.calendars)) root.accountItems = reply.calendars
+        if (typeof reply.google === "string") root.googleState = reply.google
+        root.accountMessage = root.accountAction === "list" ? "" : "Calendar account updated"
+        if (root.accountAction !== "list") { root.pendingAccountSync = true; Qt.callLater(function() { root.accountRequest("list", {}) }) }
+      }
+      if (root.enabled && root.accountAction === "list" && root.pendingAccountSync) { root.pendingAccountSync = false; root.schedule(1000) }
+      else if (root.enabled && (!ok || root.accountAction === "list")) root.scheduleFromCache()
+    }
+  }
   property Process syncProcess: Process {
     command: ["python3", root.scriptPath]
     onRunningChanged: { if (running) syncDeadline.restart(); else syncDeadline.stop() }
