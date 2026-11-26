@@ -22,6 +22,7 @@ Panel {
   readonly property real preferredContentHeight: keyCatcher.implicitHeight
   property bool viewActive: false
   property var calendarData: null
+  property string cornerWeekStart: "locale"
   signal weekStartRequested(string value)
   property string selectedKey: Model.keyForDate(new Date())
   signal backRequested()
@@ -73,7 +74,7 @@ Panel {
   // starts out matching the rest of the desktop rather than a hardcoded
   // convention. Clicking the grid's "W" heading writes the choice back to
   // shell.json.
-  readonly property int weekStart: Model.normalizedWeekStart(setting("weekStartDay", null), labelLocale.firstDayOfWeek)
+  readonly property int weekStart: Model.normalizedWeekStart(cornerWeekStart === "locale" ? null : cornerWeekStart, labelLocale.firstDayOfWeek)
   // Names and the default week start follow the Omarchy language rather than
   // the system locale, which only catches up at the next login.
   readonly property var labelLocale: Qt.locale(Commons.I18n.formatLocale)
