@@ -17,6 +17,39 @@ spec.loader.exec_module(feed)
 
 
 class CalendarFeedTest(unittest.TestCase):
+    def test_recurring_modifications_cancellations_exdates_and_rdates(self):
+        data = '''BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:series\nDTSTART:20261101T090000\nDTEND:20261101T100000\nRRULE:FREQ=DAILY;COUNT=5\nEXDATE:20261103T090000\nRDATE;VALUE=PERIOD:20261107T090000/20261107T113000\nSUMMARY:Original\nEND:VEVENT\nBEGIN:VEVENT\nUID:series\nRECURRENCE-ID:20261102T090000\nDTSTART:20261102T120000\nDTEND:20261102T130000\nSEQUENCE:2\nSUMMARY:Moved\nEND:VEVENT\nBEGIN:VEVENT\nUID:series\nRECURRENCE-ID:20261104T090000\nSTATUS:CANCELLED\nSEQUENCE:2\nEND:VEVENT\nEND:VCALENDAR\n'''
+        result = feed.parse_ics(data, {'name':'Disposable'}, datetime(2026,11,1), datetime(2026,11,10))
+        self.assertEqual([(e['start_dt'].strftime('%d %H:%M'), e['end_dt'].strftime('%H:%M')) for e in sorted(result, key=lambda e:e['start_dt'])], [('01 09:00','10:00'), ('02 12:00','13:00'), ('05 09:00','10:00'), ('07 09:00','11:30')])
+
+    def test_latest_revision_replaces_old_series_and_cancelled_master(self):
+        data = '''BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:revised\nDTSTART:20261101T090000\nRRULE:FREQ=DAILY;COUNT=10\nSEQUENCE:1\nEND:VEVENT\nBEGIN:VEVENT\nUID:revised\nDTSTART:20261101T090000\nRRULE:FREQ=DAILY;COUNT=2\nSEQUENCE:2\nEND:VEVENT\nBEGIN:VEVENT\nUID:removed\nDTSTART:20261101T090000\nRRULE:FREQ=DAILY;COUNT=5\nEND:VEVENT\nBEGIN:VEVENT\nUID:removed\nSEQUENCE:1\nSTATUS:CANCELLED\nEND:VEVENT\nEND:VCALENDAR\n'''
+        result = feed.parse_ics(data, {'name':'Disposable'}, datetime(2026,11,1), datetime(2026,11,20))
+        self.assertEqual([e['start_dt'].day for e in result], [1,2])
+        self.assertTrue(all(e['id'] == 'revised' for e in result))
+
+    def test_exdate_is_exact_and_until_is_inclusive(self):
+        data = '''BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:two-daily\nDTSTART:20261101T090000\nRRULE:FREQ=DAILY;BYHOUR=9,15;UNTIL=20261102T150000\nEXDATE:20261101T090000\nEND:VEVENT\nEND:VCALENDAR\n'''
+        result = feed.parse_ics(data, {'name':'Disposable'}, datetime(2026,11,1), datetime(2026,11,5))
+        self.assertEqual([e['start_dt'].strftime('%d %H:%M') for e in result], ['01 15:00','02 09:00','02 15:00'])
+
+    def test_unsupported_range_override_fails_closed(self):
+        data = '''BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:series\nDTSTART:20261101T090000\nRRULE:FREQ=DAILY;COUNT=4\nEND:VEVENT\nBEGIN:VEVENT\nUID:series\nRECURRENCE-ID;RANGE=THISANDFUTURE:20261102T090000\nDTSTART:20261102T120000\nEND:VEVENT\nEND:VCALENDAR\n'''
+        with self.assertRaises(ValueError):
+            feed.parse_ics(data, {'name':'Disposable'}, datetime(2026,11,1), datetime(2026,11,10))
+
+    def test_timezone_exceptions_survive_daylight_saving_change(self):
+        old = os.environ.get('TZ')
+        try:
+            os.environ['TZ'] = 'UTC'; time.tzset()
+            data = '''BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:zoned\nDTSTART;TZID=America/New_York:20260301T090000\nDTEND;TZID=America/New_York:20260301T100000\nRRULE:FREQ=WEEKLY;UNTIL=20260315T130000Z\nEXDATE;TZID=America/New_York:20260315T090000\nEND:VEVENT\nBEGIN:VEVENT\nUID:zoned\nRECURRENCE-ID;TZID=America/New_York:20260308T090000\nDTSTART;TZID=America/New_York:20260308T110000\nDTEND;TZID=America/New_York:20260308T120000\nEND:VEVENT\nEND:VCALENDAR\n'''
+            events = feed.parse_ics(data, {'name':'Disposable'}, datetime(2026,3,1), datetime(2026,3,20))
+            self.assertEqual([e['start_dt'].strftime('%Y-%m-%d %H:%M') for e in sorted(events, key=lambda e:e['start_dt'])], ['2026-03-01 14:00', '2026-03-08 15:00'])
+        finally:
+            if old is None: os.environ.pop('TZ', None)
+            else: os.environ['TZ'] = old
+            time.tzset()
+
     def test_recurring_timezone_and_all_day_events(self):
         old = os.environ.get('TZ')
         try:
@@ -82,6 +115,11 @@ class CalendarFeedTest(unittest.TestCase):
                 self.assertEqual(len(events), 2)
                 self.assertNotEqual(events[0]['calendarId'], events[1]['calendarId'])
                 self.assertNotIn(b'private-a', Path(accounts.fe.CONFIG_PATH).read_bytes())
+                # A successful full-feed refresh reconciles deletions.
+                body = b'BEGIN:VCALENDAR\nEND:VCALENDAR\n'
+                self.assertEqual(accounts.fe.sync_all_events()['status'], 'success')
+                before = cache.read_bytes()
+                self.assertEqual(json.loads(before)['eventsByDate'], {})
                 with mock.patch.object(accounts.fe.urllib.request, 'urlopen', side_effect=OSError('offline')), mock.patch.object(accounts.fe.time, 'sleep'):
                     self.assertEqual(accounts.fe.sync_all_events()['status'], 'error')
                 self.assertEqual(cache.read_bytes(), before)

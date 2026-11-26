@@ -770,7 +770,7 @@ def parse_datetime_value(val_str, params=None):
         d = datetime.strptime(val_str[:8], "%Y%m%d").date()
         return True, datetime(d.year, d.month, d.day, 0, 0, 0)
     except Exception:
-        return True, datetime.now()
+        raise ValueError("Invalid calendar date")
 
 
 def safe_int_param(val, default=1):
@@ -934,10 +934,9 @@ def rrule_occurrences(dtstart, rule, skip_to=None, stop_after=None):
     """
     freq = str(rule.get("FREQ") or "").upper()
     if freq not in ("YEARLY", "MONTHLY", "WEEKLY", "DAILY"):
-        # ponytail: HOURLY/MINUTELY/SECONDLY yield DTSTART only; calendar feeds
-        # do not use them. Add a sub-day period here if one ever does.
-        yield dtstart
-        return
+        raise ValueError("Unsupported recurrence frequency")
+    if set(rule) - {"FREQ", "INTERVAL", "WKST", "BYMONTH", "BYMONTHDAY", "BYYEARDAY", "BYWEEKNO", "BYDAY", "BYSETPOS", "BYHOUR", "BYMINUTE", "BYSECOND", "COUNT", "UNTIL"}:
+        raise ValueError("Unsupported recurrence rule")
 
     interval = max(1, safe_int_param(rule.get("INTERVAL"), 1))
     wkst_code = str(rule.get("WKST") or "MO").upper()
@@ -1042,7 +1041,7 @@ def rrule_occurrences(dtstart, rule, skip_to=None, stop_after=None):
     budget = MAX_RECURRENCE_CANDIDATES
     for _ in range(MAX_RECURRENCE_ITERATIONS):
         if getattr(_feed_work, "days", None) is not None and _feed_work.days <= 0:
-            return
+            raise ValueError("Recurrence expansion exceeded the feed work limit")
         try:
             days = period_days(k)
         except (ValueError, OverflowError):
@@ -1053,7 +1052,7 @@ def rrule_occurrences(dtstart, rule, skip_to=None, stop_after=None):
         if getattr(_feed_work, "days", None) is not None:
             _feed_work.days -= len(days)
             if _feed_work.days < 0:
-                return
+                raise ValueError("Recurrence expansion exceeded the feed work limit")
         matched = [d for d in days if day_matches(d)]
         size = len(matched) * len(times)
         if bysetpos:
@@ -1063,12 +1062,13 @@ def rrule_occurrences(dtstart, rule, skip_to=None, stop_after=None):
         for p in positions:
             budget -= 1
             if budget < 0:
-                return
+                raise ValueError("Recurrence expansion exceeded the candidate limit")
             day, t = divmod(p - 1, len(times))
             occurrence = datetime.combine(matched[day], times[t])
             if occurrence > dtstart:
                 yield occurrence
         k += interval
+    raise ValueError("Recurrence expansion exceeded the iteration limit")
 
 
 
@@ -1111,7 +1111,8 @@ def expand_recurring_event(event, window_start, window_end):
     for inst in occurrences:
         start_dt = to_local_naive(inst["start_dt"], zone)
         date_key = start_dt.strftime("%Y-%m-%d")
-        if not window_start <= start_dt <= window_end or date_key in exdates or date_key in overridden:
+        key = start_dt.date() if event.get("all_day") else start_dt
+        if not window_start <= start_dt <= window_end or key in exdates or key in overridden:
             continue
         inst["start_dt"] = start_dt
         inst["end_dt"] = to_local_naive(inst["end_dt"], zone)
@@ -1161,14 +1162,15 @@ def expand_rrule_in_wall_time(event, window_start, window_end, zone=None):
         if count and seen > count:
             break
         date_key = occurrence.strftime("%Y-%m-%d")
-        if occurrence >= window_start and date_key not in exdates and date_key not in overridden:
+        key = occurrence.date() if event.get("all_day") else occurrence
+        if occurrence >= window_start and key not in exdates and key not in overridden:
             inst = dict(event)
             inst["start_dt"] = occurrence
             inst["end_dt"] = occurrence + duration
             inst["date_key"] = date_key
             instances.append(inst)
             if len(instances) >= MAX_EXPANDED_INSTANCES:
-                break
+                raise ValueError("Recurrence expansion exceeded the instance limit")
     return instances
 
 
@@ -1260,9 +1262,7 @@ def _parse_ics(content, cal_info, window_start, window_end):
     """
     lines = unfold_lines(content)
     raw_events = []
-    # UID -> date keys of master occurrences replaced by an override VEVENT
-    # (same UID plus RECURRENCE-ID). Date-keyed like EXDATE.
-    overridden = {}
+    candidates = []
     in_vevent = False
     current = {}
     # Depth of nested components (VALARM) inside the VEVENT: their DESCRIPTION,
@@ -1282,14 +1282,8 @@ def _parse_ics(content, cal_info, window_start, window_end):
             current = {"exdates": [], "rdates": []}
             continue
         elif line == "END:VEVENT":
-            if in_vevent and "DTSTART" in current:
-                # Record overrides before the cancelled check: a cancelled
-                # override still removes the occurrence it names.
-                if "RECURRENCE-ID" in current and "UID" in current:
-                    overridden.setdefault(current["UID"], set()).add(current["RECURRENCE-ID"])
-                # Skip cancelled events
-                if current.get("STATUS", "").upper() != "CANCELLED":
-                    raw_events.append(current)
+            if in_vevent and ("DTSTART" in current or ("UID" in current and ("RECURRENCE-ID" in current or current.get("STATUS") == "CANCELLED"))):
+                candidates.append(current)
             in_vevent = False
             current = {}
             continue
@@ -1329,28 +1323,60 @@ def _parse_ics(content, cal_info, window_start, window_end):
             current["UID"] = val_part.strip()
         elif prop_name == "STATUS":
             current["STATUS"] = val_part.strip().upper()
+        elif prop_name == "SEQUENCE":
+            current["SEQUENCE"] = safe_int_param(val_part, 0)
+        elif prop_name in ("DTSTAMP", "LAST-MODIFIED"):
+            current[prop_name] = val_part.strip()
         elif prop_name == "URL":
             current["URL"] = val_part.strip()
         elif prop_name == "RRULE":
             current["RRULE"] = parse_rrule(val_part)
         elif prop_name == "RECURRENCE-ID":
-            _, rid_dt = parse_datetime_value(val_part.strip(), prop_params)
-            current["RECURRENCE-ID"] = rid_dt.strftime("%Y-%m-%d")
+            if any(p.upper() == "RANGE=THISANDFUTURE" for p in prop_params):
+                raise ValueError("Recurring range overrides are not supported")
+            rid_all_day, rid_dt = parse_datetime_value(val_part.strip(), prop_params)
+            current["RECURRENCE-ID"] = rid_dt.date() if rid_all_day else rid_dt
         elif prop_name == "RDATE":
-            # Extra occurrences. A PERIOD value ("start/end") keeps its start.
             rd_params = date_params(prop_params, value=False)
             for rd_val in val_part.split(","):
-                rd_val = rd_val.split("/", 1)[0].strip()
-                if rd_val:
-                    _, rd_dt = parse_datetime_value(rd_val, rd_params)
-                    current["rdates"].append(rd_dt)
+                parts = rd_val.strip().split("/", 1)
+                if parts[0]:
+                    _, rd_dt = parse_datetime_value(parts[0], rd_params)
+                    rd_end = None
+                    if len(parts) == 2:
+                        if parts[1].startswith("P"):
+                            rd_end = rd_dt + parse_iso_duration(parts[1])
+                        else:
+                            _, rd_end = parse_datetime_value(parts[1], rd_params)
+                        if rd_end <= rd_dt:
+                            raise ValueError("Invalid recurrence period")
+                    current["rdates"].append((rd_dt, rd_end))
         elif prop_name == "EXDATE":
             ex_params = date_params(prop_params)
             for ex_val in val_part.split(","):
                 ex_val = ex_val.strip()
                 if ex_val:
-                    _, ex_dt = parse_datetime_value(ex_val, ex_params)
-                    current["exdates"].append(ex_dt.strftime("%Y-%m-%d"))
+                    ex_all_day, ex_dt = parse_datetime_value(ex_val, ex_params)
+                    current["exdates"].append(ex_dt.date() if ex_all_day else ex_dt)
+
+    # Feeds can contain multiple revisions of a master or exception. Select
+    # the highest sequence, then newest timestamp; cancellation wins ties.
+    winners = {}
+    for index, item in enumerate(candidates):
+        if "RECURRENCE-ID" in item and "DTSTART" not in item and item.get("STATUS") != "CANCELLED":
+            raise ValueError("Recurring override is missing its start")
+        uid = item.get("UID")
+        identity = (uid, item.get("RECURRENCE-ID")) if uid else (None, index)
+        rank = (item.get("SEQUENCE", 0), item.get("LAST-MODIFIED", ""), item.get("DTSTAMP", ""), item.get("STATUS") == "CANCELLED", index)
+        if identity not in winners or rank > winners[identity][0]:
+            winners[identity] = (rank, item)
+    cancelled_masters = {item.get("UID") for _, item in winners.values() if item.get("UID") and "RECURRENCE-ID" not in item and item.get("STATUS") == "CANCELLED"}
+    overridden = {}
+    for _, item in winners.values():
+        if item.get("UID") and "RECURRENCE-ID" in item:
+            overridden.setdefault(item["UID"], set()).add(item["RECURRENCE-ID"])
+        if "DTSTART" in item and item.get("STATUS") != "CANCELLED" and item.get("UID") not in cancelled_masters:
+            raw_events.append(item)
 
     auto_translate = cal_info.get("translateKorean", False)
     # A subscription feed is read-only; the same calendar becomes writable as
@@ -1416,7 +1442,7 @@ def _parse_ics(content, cal_info, window_start, window_end):
         skipped = evt.get("overridden") or ()
         if evt["rrule"]:
             occurrences = expand_recurring_event(evt, window_start, window_end)
-        elif start_dt.strftime("%Y-%m-%d") not in exdates:
+        elif (start_dt.date() if all_day else start_dt) not in exdates:
             occurrences = [evt]
         else:
             occurrences = []
@@ -1424,16 +1450,17 @@ def _parse_ics(content, cal_info, window_start, window_end):
         # RDATE adds occurrences next to (or instead of) the RRULE ones, under
         # the same per-event ceiling.
         taken = {occ["start_dt"] for occ in occurrences}
-        for rd_dt in raw.get("rdates", []):
+        for rd_dt, rd_end in raw.get("rdates", []):
             if len(occurrences) >= MAX_EXPANDED_INSTANCES:
-                break
+                raise ValueError("Recurrence expansion exceeded the instance limit")
             date_key = rd_dt.strftime("%Y-%m-%d")
-            if rd_dt in taken or date_key in exdates or date_key in skipped or not window_start <= rd_dt <= window_end:
+            occurrence_key = rd_dt.date() if all_day else rd_dt
+            if rd_dt in taken or occurrence_key in exdates or occurrence_key in skipped or not window_start <= rd_dt <= window_end:
                 continue
             taken.add(rd_dt)
             inst = dict(evt)
             inst["start_dt"] = rd_dt
-            inst["end_dt"] = rd_dt + (end_dt - start_dt)
+            inst["end_dt"] = rd_end or (rd_dt + (end_dt - start_dt))
             inst["date_key"] = date_key
             occurrences.append(inst)
 
@@ -1443,7 +1470,7 @@ def _parse_ics(content, cal_info, window_start, window_end):
                 if window_start <= inst_dt <= window_end:
                     normalized.append(inst)
                     if len(normalized) >= MAX_FEED_INSTANCES:
-                        return normalized
+                        raise ValueError("Calendar feed exceeded the instance limit")
 
     return normalized
 
@@ -3902,7 +3929,7 @@ def sync_all_events():
                 entry[key] = value[:OUTPUT_FIELD_LIMITS.get(key, MAX_FIELD_CHARS)]
         output_budget -= len(json.dumps(entry, ensure_ascii=False, indent=2).encode("utf-8")) + 256
         if output_budget < 0:
-            break
+            return {"status": "error", "message": "Calendar results exceed the cache limit"}
         events_by_date.setdefault(d_key, []).append(entry)
 
     for d_key in events_by_date:
