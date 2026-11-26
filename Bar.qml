@@ -467,7 +467,7 @@ Item {
             anchors.fill: parent; anchors.margins: 16; spacing: 8
             visible: scope.pinned && scope.view === "calendar"
             MiniButton { label: "‹"; tip: "Back to dashboard"; onClicked: scope.view = "dashboard" }
-            CalendarPanel.Panel { id: calendarView; width: parent.width; height: parent.height - 44; bar: networkBar; calendarData: calendarBackend; cornerWeekStart: root.preferences.calendarWeekStart; viewActive: scope.pinned && scope.view === "calendar"; onBackRequested: scope.closeAll(); onOpenCalendarRequested: root.openCalendarWeb(); onWeekStartRequested: value => root.updateSetting("calendar", "weekStart", value) }
+            CalendarPanel.Panel { id: calendarView; width: parent.width; height: parent.height - 44; bar: networkBar; calendarData: calendarBackend; cornerWeekStart: root.preferences.calendarWeekStart; cornerClockFormat: root.preferences.clockFormat; cornerDateFormat: root.preferences.dateFormat; viewActive: scope.pinned && scope.view === "calendar"; onBackRequested: scope.closeAll(); onOpenCalendarRequested: root.openCalendarWeb(); onWeekStartRequested: value => root.updateSetting("calendar", "weekStart", value) }
           }
           Column {
             anchors.fill: parent; anchors.margins: 16; spacing: 8

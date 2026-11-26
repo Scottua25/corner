@@ -22,11 +22,17 @@ Panel {
   readonly property real preferredContentHeight: keyCatcher.implicitHeight
   property bool viewActive: false
   property var calendarData: null
+  property string cornerClockFormat: "h:mm AP"
+  property string cornerDateFormat: "ddd, MMM d"
   property bool creatingEvent: false
   signal openCalendarRequested()
   property string cornerWeekStart: "locale"
   signal weekStartRequested(string value)
   property string selectedKey: Model.keyForDate(new Date())
+  readonly property var selectedEvents: calendarData ? calendarData.eventsForDay(selectedKey) : []
+  readonly property int preferredAgendaHeight: selectedEvents.length ? Math.min(240, selectedEvents.length * 50) : 30
+  readonly property date selectedDate: { let p = selectedKey.split("-"); return new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]), 12) }
+  onSelectedKeyChanged: agendaView.contentY = 0
   signal backRequested()
   onViewActiveChanged: { if (viewActive) { refresh(); controller.show() } else close() }
   manageIpc: false
@@ -259,6 +265,12 @@ Panel {
     return String(labelLocale.dayName(weekday, Locale.ShortFormat)).toUpperCase()
   }
 
+  function agendaTime(value) {
+    let m = /^(\d{2}):(\d{2})$/.exec(String(value || ""))
+    if (!m) return ""
+    return Qt.formatTime(new Date(2000, 0, 1, Number(m[1]), Number(m[2])), root.cornerClockFormat)
+  }
+
   WallClock {
     id: clock
     onDateChanged: {
@@ -277,7 +289,7 @@ Panel {
       id: keyCatcher
       property alias bornField: bornField
       property alias expectancyField: expectancyField
-      implicitHeight: root.creatingEvent ? eventForm.implicitHeight : calendarColumn.implicitHeight
+      implicitHeight: root.creatingEvent ? eventForm.implicitHeight : fixedCalendar.implicitHeight + calendarColumn.spacing + root.preferredAgendaHeight
       anchors.fill: parent
       blocked: root.editingLife || root.creatingEvent
       onMoveRequested: function(dx, dy) {
@@ -303,7 +315,8 @@ Panel {
         contentHeight: root.creatingEvent ? eventForm.implicitHeight : calendarColumn.implicitHeight
         clip: true
         boundsBehavior: Flickable.StopAtBounds
-        interactive: contentHeight > height || contentWidth > width
+        interactive: root.creatingEvent || fixedCalendar.implicitHeight > height || contentWidth > width
+        flickableDirection: root.creatingEvent || fixedCalendar.implicitHeight > height ? Flickable.AutoFlickDirection : Flickable.HorizontalFlick
 
         EventForm {
           id: eventForm; width: calendarScroll.width; height: implicitHeight; visible: root.creatingEvent
@@ -319,6 +332,10 @@ Panel {
           // lose its last days off the edge instead of scrolling.
           width: Math.max(calendarScroll.width, gridColumn.width)
           spacing: Style.space(8)
+
+          Column {
+            id: fixedCalendar
+            width: parent.width; spacing: Style.space(8)
 
           Row {
             width: parent.width; spacing: 8
@@ -843,22 +860,40 @@ Panel {
             }
           }
           Text { width: parent.width; text: "Feed updates may lag behind changes in your calendar."; textFormat: Text.PlainText; color: Qt.alpha(root.contentForeground, 0.6); font.pixelSize: 11; wrapMode: Text.WordWrap }
-          Column {
-            width: parent.width; spacing: 5
-            Text { text: root.selectedKey; textFormat: Text.PlainText; color: root.contentForeground; font.pixelSize: 13; font.bold: true }
-            Text { visible: !root.calendarData || root.calendarData.eventsForDay(root.selectedKey).length === 0; text: "No events"; textFormat: Text.PlainText; color: Qt.alpha(root.contentForeground, 0.6); font.pixelSize: 12 }
-            Repeater {
-              model: root.calendarData ? root.calendarData.eventsForDay(root.selectedKey) : []
-              Row {
-                required property var modelData
-                width: parent.width; spacing: 8; height: 28
-                Rectangle { width: 4; height: 22; radius: 2; color: modelData.color; anchors.verticalCenter: parent.verticalCenter }
-                Text { width: 62; anchors.verticalCenter: parent.verticalCenter; text: modelData.allDay ? "All day" : modelData.startTime; textFormat: Text.PlainText; color: Qt.alpha(root.contentForeground, 0.65); font.pixelSize: 11; elide: Text.ElideRight }
-                Text { width: Math.max(0, parent.width - 90); anchors.verticalCenter: parent.verticalCenter; text: modelData.title; textFormat: Text.PlainText; color: root.contentForeground; font.pixelSize: 12; elide: Text.ElideRight }
-                MouseArea { anchors.fill: parent; enabled: !!modelData.eventUrl; cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor; onClicked: Qt.openUrlExternally(modelData.eventUrl) }
-                Accessible.role: modelData.eventUrl ? Accessible.Button : Accessible.StaticText
-                Accessible.name: modelData.title + (modelData.eventUrl ? ", open event" : "")
+          Text { id: selectedHeading; width: parent.width; text: root.selectedDate.toLocaleDateString(root.labelLocale, root.cornerDateFormat); textFormat: Text.PlainText; color: root.contentForeground; font.family: root.contentFontFamily; font.pixelSize: 13; font.bold: true; elide: Text.ElideRight }
+          }
+          ListView {
+            id: agendaView
+            width: parent.width
+            height: Math.min(root.preferredAgendaHeight, Math.max(0, calendarScroll.height - y))
+            model: root.selectedEvents; clip: true; boundsBehavior: Flickable.StopAtBounds
+            Text { visible: agendaView.count === 0; text: "No events"; textFormat: Text.PlainText; color: Qt.alpha(root.contentForeground, 0.6); font.family: root.contentFontFamily; font.pixelSize: 12 }
+            Rectangle {
+              parent: agendaView; z: 2; width: 3; radius: 2
+              x: agendaView.width - width
+              height: agendaView.contentHeight > 0 ? Math.max(18, agendaView.height * agendaView.height / agendaView.contentHeight) : 0
+              y: agendaView.contentHeight > agendaView.height ? (agendaView.height - height) * agendaView.contentY / (agendaView.contentHeight - agendaView.height) : 0
+              visible: agendaView.contentHeight > agendaView.height && agendaView.height > 0
+              color: Qt.alpha(root.contentForeground, 0.3)
+            }
+            delegate: Item {
+              id: eventRow
+              required property var modelData
+              width: ListView.view.width; height: 50
+              Rectangle { x: 1; width: 4; height: 34; radius: 2; color: eventRow.modelData.color; anchors.verticalCenter: parent.verticalCenter }
+              Column {
+                id: eventTime; x: 13; width: 96; anchors.verticalCenter: parent.verticalCenter; spacing: 2
+                Text { width: parent.width; text: eventRow.modelData.allDay ? "All day" : root.agendaTime(eventRow.modelData.startTime); textFormat: Text.PlainText; color: eventRow.modelData.allDay ? Commons.Color.accent : root.contentForeground; font.family: root.contentFontFamily; font.pixelSize: 11; font.bold: eventRow.modelData.allDay; elide: Text.ElideRight }
+                Text { width: parent.width; visible: !eventRow.modelData.allDay && !!eventRow.modelData.endTime; text: "– " + root.agendaTime(eventRow.modelData.endTime); textFormat: Text.PlainText; color: Qt.alpha(root.contentForeground, 0.65); font.family: root.contentFontFamily; font.pixelSize: 11; elide: Text.ElideRight }
               }
+              Column {
+                anchors.left: eventTime.right; anchors.leftMargin: 8; anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter; spacing: 3
+                Text { width: parent.width; text: eventRow.modelData.title; textFormat: Text.PlainText; color: root.contentForeground; font.family: root.contentFontFamily; font.pixelSize: 12; elide: Text.ElideRight }
+                Text { width: parent.width; text: eventRow.modelData.calendar; textFormat: Text.PlainText; color: Qt.alpha(root.contentForeground, 0.58); font.family: root.contentFontFamily; font.pixelSize: 10; elide: Text.ElideRight }
+              }
+              MouseArea { anchors.fill: parent; enabled: !!eventRow.modelData.eventUrl; cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor; onClicked: Qt.openUrlExternally(eventRow.modelData.eventUrl) }
+              Accessible.role: eventRow.modelData.eventUrl ? Accessible.Button : Accessible.StaticText
+              Accessible.name: eventRow.modelData.title + (eventRow.modelData.eventUrl ? ", open event" : "")
             }
           }
         }
