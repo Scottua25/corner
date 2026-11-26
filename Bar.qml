@@ -46,7 +46,7 @@ Item {
     if (!settingsValid) return
     let next = JSON.parse(JSON.stringify(rawSettings))
     for (let key of ["position", "clockFormat", "dateFormat", "animations", "animationDuration", "hoverEnabled", "hoverExitDelay", "confirmPower"]) delete next[key]
-    let keys = { workspace: ["count", "orientation", "mode"], controls: ["order", "hidden", "showWeather", "showCalendar"], calendar: ["source", "enabled", "syncMinutes", "weekStart", "showUpcoming", "hiddenCalendars", "defaultCalendarId"], weather: ["provider", "location", "units", "refreshMinutes"], indicators: ["persistent", "contextual"] }
+    let keys = { workspace: ["count", "orientation", "mode", "sidebarPosition"], controls: ["order", "hidden", "showWeather", "showCalendar"], calendar: ["source", "enabled", "syncMinutes", "weekStart", "showUpcoming", "hiddenCalendars", "defaultCalendarId"], weather: ["provider", "location", "units", "refreshMinutes"], indicators: ["persistent", "contextual"] }
     for (let group in keys) if (next[group] && typeof next[group] === "object" && !Array.isArray(next[group])) for (let key of keys[group]) delete next[group][key]
     rawSettings = next; preferences = Settings.normalize(next); settingsSave.restart()
   }
@@ -61,6 +61,8 @@ Item {
     onSaveFailed: root.settingsError = "Could not save settings"
   }
   readonly property string position: "bottom"
+  readonly property string effectiveCorner: "bottom-right"
+  readonly property bool sidebarLeft: preferences.workspaceSidebarPosition === "left" || (preferences.workspaceSidebarPosition === "automatic" && effectiveCorner.endsWith("-left"))
   readonly property bool vertical: false
   readonly property int barSize: 0
   readonly property var idle: shell ? shell.firstPartyServiceFor("omarchy.idle") : null
@@ -268,6 +270,7 @@ Item {
               width: parent.width; height: Math.max(dashboardMain.implicitHeight, root.preferences.workspaceOrientation === "vertical" ? 100 : 0)
               Column {
                 id: dashboardMain
+                x: root.preferences.workspaceOrientation === "vertical" && root.sidebarLeft ? 38 : 0
                 width: parent.width - (root.preferences.workspaceOrientation === "vertical" ? 38 : 0); spacing: 8
             Island.ControlCenter {
               width: parent.width; active: scope.pinned
@@ -340,7 +343,7 @@ Item {
             ListView { visible: !!scope.trayMenu; width: parent.width; height: 100; clip: true; model: scope.submenuStack.length ? scope.submenuStack[scope.submenuStack.length - 1].children : menuOpener.children; delegate: Text { required property var modelData; width: ListView.view.width; height: 22; text: String(modelData.text || ""); textFormat: Text.PlainText; color: root.ink; font.pixelSize: 12; elide: Text.ElideRight; MouseArea { anchors.fill: parent; enabled: modelData.enabled && !modelData.isSeparator; onClicked: { if (modelData.hasChildren) scope.enterMenu(modelData); else { modelData.triggered(); scope.resetMenu(); scope.pinned = false } } } } }
               }
               Item {
-                anchors.right: parent.right; width: 28; height: parent.height
+                x: root.sidebarLeft ? 0 : parent.width - width; width: 28; height: parent.height
                 visible: root.preferences.workspaceOrientation === "vertical"
                 MiniButton { id: sidebarLauncher; anchors.top: parent.top; label: "󰀻"; tip: "Omarchy menu"; onClicked: { scope.pinned = false; root.menu() } }
                 Flickable {

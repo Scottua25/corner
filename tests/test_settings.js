@@ -7,6 +7,8 @@ vm.runInContext(fs.readFileSync('Settings.js', 'utf8').replace(/^\.pragma librar
 
 assert.strictEqual(context.valid('workspace', 'count', 10), true);
 assert.strictEqual(context.valid('workspace', 'count', 11), false);
+assert.strictEqual(context.valid('workspace', 'sidebarPosition', 'left'), true);
+assert.strictEqual(context.valid('workspace', 'sidebarPosition', 'sideways'), false);
 assert.strictEqual(context.valid('weather', 'refreshMinutes', 4), false);
 assert.strictEqual(context.valid('weather', 'refreshMinutes', 30), true);
 assert.strictEqual(context.valid('', 'hoverEnabled', 'false'), false);
@@ -17,6 +19,7 @@ assert.strictEqual(context.valid('controls', 'hidden', ['wifi', 'wifi']), false)
 assert.strictEqual(context.valid('controls', '__proto__', {}), false);
 const defaults = context.normalize({ workspace: { count: 100 }, hoverExitDelay: -1, animations: 'invalid' });
 assert.strictEqual(defaults.workspaceCount, 5);
+assert.strictEqual(defaults.workspaceSidebarPosition, 'automatic');
 assert.strictEqual(defaults.hoverExitDelay, 180);
 assert.strictEqual(defaults.animations, 'system');
 console.log('Settings validation passed');

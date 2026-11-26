@@ -131,6 +131,7 @@ Item {
         Column {
           width: parent.width; spacing: 8; visible: root.category === "Workspaces"
           Choice { label: "Orientation"; values: ["horizontal", "vertical"]; labels: ["Horizontal", "Vertical"]; current: root.preferences.workspaceOrientation; onChanged: value => root.change("workspace", "orientation", value) }
+          Choice { visible: root.preferences.workspaceOrientation === "vertical"; label: "Sidebar side"; values: ["automatic", "left", "right"]; labels: ["Automatic", "Left", "Right"]; current: root.preferences.workspaceSidebarPosition; onChanged: value => root.change("workspace", "sidebarPosition", value) }
           Choice { label: "Display"; values: ["fixed", "dynamic"]; labels: ["Fixed", "Dynamic"]; current: root.preferences.workspaceMode; onChanged: value => root.change("workspace", "mode", value) }
           Choice { label: "Workspace count"; values: [1,2,3,4,5,6,7,8,9,10]; labels: ["1","2","3","4","5","6","7","8","9","10"]; current: root.preferences.workspaceCount; onChanged: value => root.change("workspace", "count", value) }
           Note { text: "Fixed count applies in fixed mode. Dynamic mode displays up to ten existing workspaces, including the active workspace." }
