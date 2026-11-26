@@ -1,6 +1,4 @@
-// Quick actions on hover: battery ring with the percentage and a few
-// circles (screenshot, caffeine, do not disturb, lock). `compact` = battery
-// and screenshot only, next to the player.
+// Quick actions on hover: battery, caffeine, do not disturb and clock.
 import QtQuick
 import qs.Commons as Commons
 import QtQuick.Shapes
@@ -19,24 +17,23 @@ Item {
   property color green: "green"
   property string textFont: "sans"
   property string glyphFont: "monospace"
-  signal screenshot()
   signal caffeine()
   signal dndToggle()
   signal lock()
   signal battery()
-  signal expand()          // opens the full dashboard (click on the time)
+  property bool clockHovered: false
   property string timeText: ""
   property string displayFont: "sans"
   // Full corner layouts start at the screen edge; center and compact layouts
   // retain the original order.
   property string cornerPosition: ""
-  readonly property var controlOrder: compact ? ["battery", "shot"]
-    : cornerPosition.endsWith("-left") ? ["clock", "caffeine", "dnd", "shot", "battery"]
-    : cornerPosition.endsWith("-right") ? ["battery", "shot", "dnd", "caffeine", "clock"]
-    : ["battery", "shot", "clock", "caffeine", "dnd"]
+  readonly property var controlOrder: compact ? ["battery"]
+    : cornerPosition.endsWith("-left") ? ["clock", "caffeine", "dnd", "battery"]
+    : cornerPosition.endsWith("-right") ? ["battery", "dnd", "caffeine", "clock"]
+    : ["battery", "clock", "caffeine", "dnd"]
   property real spacing: 8
-  implicitWidth: 44 + (hasBattery ? 44 : 0) + (compact ? 0 : clockBox.width + 88)
-                 + (compact ? (hasBattery ? 1 : 0) : (hasBattery ? 4 : 3)) * spacing
+  implicitWidth: compact ? (hasBattery ? 44 : 0)
+    : clockBox.width + 88 + (hasBattery ? 44 : 0) + (hasBattery ? 3 : 2) * spacing
   implicitHeight: 44
   width: implicitWidth
   height: implicitHeight
@@ -90,45 +87,12 @@ Item {
     TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: quick.battery() }
   }
 
-  Repeater {
-    model: quick.compact
-      ? [{ glyph: "󰀻", act: "shot" }]
-      : [{ glyph: "󰀻", act: "shot" }]
-    Rectangle {
-      required property var modelData
-      x: quick.controlX(modelData.act)
-      anchors.verticalCenter: parent.verticalCenter
-      width: 44; height: 44; radius: 22
-      color: modelData.on ? quick.accent : Qt.alpha(quick.textColor, hov.hovered ? 0.18 : 0.1)
-      Behavior on color { ColorAnimation { duration: Commons.Style.duration(120) } }
-      scale: tap.pressed ? 0.9 : 1
-      Behavior on scale { NumberAnimation { duration: Commons.Style.duration(90) } }
-      Text {
-        anchors.centerIn: parent
-        text: modelData.glyph
-        color: modelData.on ? "white" : quick.textColor
-        font.family: quick.glyphFont
-        font.pixelSize: 17
-      }
-      HoverHandler { id: hov; cursorShape: Qt.PointingHandCursor }
-      TapHandler {
-        id: tap
-        gesturePolicy: TapHandler.ReleaseWithinBounds
-        onTapped: {
-          if (modelData.act === "shot") quick.screenshot()
-          else if (modelData.act === "caffeine") quick.caffeine()
-          else if (modelData.act === "dnd") quick.dndToggle()
-          else if (modelData.act === "lock") quick.lock()
-          else if (modelData.act === "expand") quick.expand()
-        }
-      }
-    }
-  }
-
   // Where the time sits (for the island's clock flying over it) and whether
   // to hide it here: the island draws it, carrying it over from the pill.
   readonly property real clockX: clockBox.x + (clockBox.width - clockLabel.implicitWidth) / 2
   readonly property real clockW: clockLabel.implicitWidth
+  readonly property real clockBoxWidth: clockBox.width
+  readonly property real clockBoxRight: implicitWidth - clockBox.x - clockBox.width
   property bool clockHidden: false
   // Caffeine / do not disturb on: the button is the island's satellite,
   // which enters the pill and grows up to here. Centers in x (within the Row).
@@ -147,7 +111,7 @@ Item {
     Rectangle {
       anchors.fill: parent
       radius: 22
-      color: Qt.alpha(quick.textColor, clockHover.hovered ? 0.12 : 0)
+      color: Qt.alpha(quick.textColor, quick.clockHovered ? 0.12 : 0)
       Behavior on color { ColorAnimation { duration: Commons.Style.duration(120) } }
     }
     Text {
@@ -161,8 +125,6 @@ Item {
       font.weight: Font.Bold
       font.features: { "tnum": 1 }
     }
-    HoverHandler { id: clockHover; cursorShape: Qt.PointingHandCursor }
-    TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: quick.expand() }
   }
 
   Repeater {

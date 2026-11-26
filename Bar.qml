@@ -144,7 +144,7 @@ Item {
         Rectangle {
           id: surface
           anchors.right: parent.right; anchors.bottom: parent.bottom
-          width: scope.pinned ? (scope.view !== "dashboard" ? Math.min(win.width, 480) : Math.min(win.width, 440)) : scope.hover ? 350 + (scope.muteIndicator ? 26 : 0) : scope.idleWidth + scope.indicatorCount * 26
+          width: scope.pinned ? (scope.view !== "dashboard" ? Math.min(win.width, 480) : Math.min(win.width, 440)) : scope.hover ? quickActions.implicitWidth + 24 + (scope.muteIndicator ? 40 : 0) : scope.idleWidth + scope.indicatorCount * 26
           height: scope.pinned ? (scope.view !== "dashboard" ? Math.min(win.height, Math.max(160, scope.toolHeight + 76)) : Math.min(win.height, dashboardContents.implicitHeight + 70)) : scope.hover ? 60 : scope.idleHeight
           topLeftRadius: Math.min(Commons.Style.cornerRadius, height / 2)
           topRightRadius: 0; bottomLeftRadius: 0; bottomRightRadius: 0
@@ -156,6 +156,7 @@ Item {
           // The whole capsule retains hover once expanded, but cannot start it.
           HoverHandler { id: pillHover; enabled: scope.hover && !scope.pinned; onHoveredChanged: { if (hovered) hoverTransfer.stop(); else if (scope.hover && !scope.pinned) hoverTransfer.restart() } }
           Row {
+            z: 1 // Indicators keep their own targets as the clock hit area contracts.
             anchors.right: parent.right; anchors.rightMargin: scope.idleWidth
             anchors.bottom: parent.bottom; anchors.bottomMargin: (scope.idleHeight - height) / 2
             spacing: 2
@@ -169,7 +170,7 @@ Item {
           }
           Island.BarGlyph {
             anchors.left: parent.left; anchors.leftMargin: 8; anchors.bottom: parent.bottom; anchors.bottomMargin: 18
-            width: 24; visible: scope.hover && !scope.pinned && scope.muteIndicator && surface.width > 365
+            width: 24; visible: scope.hover && !scope.pinned && scope.muteIndicator && quickActions.opacity > 0.95
             glyph: "󰖁"; color: Commons.Color.accent; glyphFont: Commons.Style.font.family
             Accessible.role: Accessible.Button; Accessible.name: "Unmute audio"
             onClicked: if (root.sink && root.sink.audio) root.sink.audio.muted = false
@@ -178,13 +179,13 @@ Item {
             id: quickActions
             anchors.right: parent.right; anchors.rightMargin: 12; anchors.bottom: parent.bottom; anchors.bottomMargin: 8
             cornerPosition: "bottom-right"; clockHidden: true; timeText: Qt.formatTime(clock.date, root.preferences.clockFormat)
+            clockHovered: clockHit.containsMouse
             pct: root.battery ? root.battery.percentage : 0; hasBattery: !!root.battery && root.battery.ready
             charging: !UPower.onBattery; stayAwake: !!root.idle && root.idle.stayAwake; dnd: !!root.notifications && root.notifications.doNotDisturb
             accent: Commons.Color.accent; textColor: root.ink; green: "#30d158"; red: Commons.Color.urgent
             textFont: Commons.Style.font.family; displayFont: Commons.Style.font.family; glyphFont: Commons.Style.font.family
-            opacity: !scope.pinned ? Math.max(0, Math.min(1, (surface.width - 260) / 70)) : 0
+            opacity: !scope.pinned ? heroClock.progress : 0
             visible: opacity > 0; enabled: !scope.pinned && opacity > 0.95
-            onScreenshot: { scope.pinned = true; root.readBrightness() }
             onBattery: { scope.pinned = true; scope.view = "power" }
             onCaffeine: if (root.idle) root.idle.setIdleEnabled(root.idle.stayAwake)
             onDndToggle: if (root.notifications) root.notifications.setDoNotDisturb(!root.notifications.doNotDisturb)
@@ -429,8 +430,12 @@ Item {
           MouseArea {
             id: clockHit
             anchors.right: parent.right; anchors.bottom: parent.bottom
-            width: scope.idleWidth; height: scope.idleHeight; enabled: !scope.pinned
-            hoverEnabled: true
+            anchors.rightMargin: heroClock.progress * (12 + quickActions.clockBoxRight)
+            anchors.bottomMargin: heroClock.progress * 8
+            width: scope.idleWidth + (quickActions.clockBoxWidth - scope.idleWidth) * heroClock.progress
+            height: scope.idleHeight + (44 - scope.idleHeight) * heroClock.progress
+            enabled: !scope.pinned
+            hoverEnabled: true; cursorShape: Qt.PointingHandCursor
             onEntered: { hoverTransfer.stop(); scope.hover = true }
             onExited: if (scope.hover) hoverTransfer.restart()
             onClicked: { scope.pinned = true; root.readBrightness(); Qt.callLater(function() { keyFocus.forceActiveFocus() }) }
