@@ -68,6 +68,7 @@ Item {
     target: "corner.bar"
     function open(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.readBrightness() } }
     function refreshWeather(): void { if (root.scopes.length) root.scopes[0].weather.refresh() }
+    function refreshCalendar(): void { calendarBackend.refresh() }
     function calendar(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "calendar" } }
     function weather(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "weather" } }
     function audio(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "audio" } }
@@ -76,9 +77,10 @@ Item {
     function network(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "network" } }
     function session(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].openSession() } }
     function close(): void { for (let s of root.scopes) { s.closeAll() } }
-    function status(): string { return JSON.stringify({ screens: root.scopes.length, open: root.scopes.length ? root.scopes[0].pinned : false, weatherUpdated: root.scopes.length ? root.scopes[0].weather.updatedAt : 0, weatherFetching: root.scopes.length ? root.scopes[0].weather.fetching : false, view: root.scopes.length ? root.scopes[0].view : "", wifi: Networking.wifiEnabled, idleAvailable: !!root.idle, notificationsAvailable: !!root.notifications, sinkAvailable: !!root.sink, batteryAvailable: !!root.battery }) }
+    function status(): string { return JSON.stringify({ screens: root.scopes.length, open: root.scopes.length ? root.scopes[0].pinned : false, weatherUpdated: root.scopes.length ? root.scopes[0].weather.updatedAt : 0, weatherFetching: root.scopes.length ? root.scopes[0].weather.fetching : false, view: root.scopes.length ? root.scopes[0].view : "", calendarEnabled: calendarBackend.enabled, calendarSyncing: calendarBackend.syncing, calendarLastSynced: calendarBackend.lastSynced, calendarDays: Object.keys(calendarBackend.eventsByDate).length, calendarUpcoming: !!calendarBackend.upcoming, calendarFailed: calendarBackend.failed, wifi: Networking.wifiEnabled, idleAvailable: !!root.idle, notificationsAvailable: !!root.notifications, sinkAvailable: !!root.sink, batteryAvailable: !!root.battery }) }
   }
   SystemClock { id: clock; precision: SystemClock.Minutes }
+  CalendarPanel.Backend { id: calendarBackend; enabled: root.preferences.calendarEnabled; syncMinutes: root.preferences.calendarSyncMinutes; now: clock.date }
   PwObjectTracker { objects: [root.sink] }
   Variants {
     model: Quickshell.screens
@@ -89,9 +91,9 @@ Item {
       property bool pinned: false
       property bool hover: false
       property bool focusPrimed: false
+      property var focusBaseline: null
       readonly property bool awakeIndicator: !!root.idle && root.idle.stayAwake
       readonly property bool dndIndicator: !!root.notifications && root.notifications.doNotDisturb
-      property var focusBaseline: null
       readonly property bool muteIndicator: !!root.sink && !!root.sink.audio && root.sink.audio.muted
       readonly property bool batteryIndicator: !!root.battery && root.battery.ready && root.battery.isLaptopBattery && (root.battery.state === UPowerDeviceState.Charging || (UPower.onBattery && root.battery.percentage <= 0.2))
       readonly property int indicatorCount: (awakeIndicator ? 1 : 0) + (dndIndicator ? 1 : 0) + (muteIndicator ? 1 : 0) + (batteryIndicator ? 1 : 0)
@@ -135,11 +137,11 @@ Item {
       Timer { id: focusPrime; interval: 75; onTriggered: if (scope.pinned) scope.focusPrimed = true }
       Connections {
         target: Hyprland
-        function onRawEvent(event) {
-          if (scope.pinned && scope.focusPrimed && ["workspacev2", "focusedmonv2", "movewindowv2", "openwindow", "closewindow", "changefloatingmode", "fullscreen"].indexOf(event.name) >= 0) scope.closeAll()
         function onActiveToplevelChanged() {
           if (scope.pinned && scope.focusPrimed && Hyprland.activeToplevel && Hyprland.activeToplevel !== scope.focusBaseline) scope.closeAll()
         }
+        function onRawEvent(event) {
+          if (scope.pinned && scope.focusPrimed && ["workspacev2", "focusedmonv2", "movewindowv2", "openwindow", "closewindow", "changefloatingmode", "fullscreen"].indexOf(event.name) >= 0) scope.closeAll()
         }
       }
       PanelWindow {
@@ -257,7 +259,8 @@ Item {
                 }
                 Column { anchors.left: parent.left; anchors.leftMargin: 60; anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter; spacing: 4
                   Text { width: parent.width; text: clock.date.toLocaleDateString(Qt.locale(Commons.I18n.formatLocale), "ddd, MMM d"); textFormat: Text.PlainText; color: root.ink; font.pixelSize: 13; font.bold: true; elide: Text.ElideRight }
-                  Text { width: parent.width; text: "No event source"; textFormat: Text.PlainText; color: Qt.alpha(root.ink, 0.65); font.pixelSize: 10; elide: Text.ElideRight }
+                  Text { width: parent.width; text: calendarBackend.upcoming ? calendarBackend.upcoming.event.title : calendarBackend.enabled ? "No upcoming events" : "Calendar sync off"; textFormat: Text.PlainText; color: Qt.alpha(root.ink, 0.65); font.pixelSize: 10; elide: Text.ElideRight }
+                  Text { width: parent.width; visible: !!calendarBackend.upcoming; text: calendarBackend.upcoming ? calendarBackend.upcoming.date + " · " + calendarBackend.upcoming.event.startTime : ""; textFormat: Text.PlainText; color: Qt.alpha(root.ink, 0.55); font.pixelSize: 9; elide: Text.ElideRight }
                 }
                 Accessible.role: Accessible.Button; Accessible.name: "Open calendar"
               }
@@ -395,7 +398,7 @@ Item {
             anchors.fill: parent; anchors.margins: 16; spacing: 8
             visible: scope.pinned && scope.view === "calendar"
             MiniButton { label: "‹"; tip: "Back to dashboard"; onClicked: scope.view = "dashboard" }
-            CalendarPanel.Panel { id: calendarView; width: parent.width; height: parent.height - 44; bar: networkBar; viewActive: scope.pinned && scope.view === "calendar"; onBackRequested: scope.closeAll() }
+            CalendarPanel.Panel { id: calendarView; width: parent.width; height: parent.height - 44; bar: networkBar; calendarData: calendarBackend; viewActive: scope.pinned && scope.view === "calendar"; onBackRequested: scope.closeAll() }
           }
           QtObject {
             id: networkBar

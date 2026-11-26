@@ -3762,6 +3762,11 @@ def sync_all_events():
             if isinstance(value, str) and len(value) > MAX_FIELD_CHARS:
                 status[key] = value[:MAX_FIELD_CHARS]
 
+    # Keep the last complete cache intact when any source fails. Otherwise a
+    # temporary outage looks like deleted events both now and after restart.
+    if any(str(item.get("status", "")) != "ok" for item in cal_statuses):
+        return {"status": "error", "message": "One or more calendars could not be synchronized"}
+
     events_by_date = {}
     output_budget = MAX_OUTPUT_JSON_BYTES
     for evt in all_events:

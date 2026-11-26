@@ -21,6 +21,8 @@ Panel {
   ipcTarget: ""
   readonly property real preferredContentHeight: keyCatcher.implicitHeight
   property bool viewActive: false
+  property var calendarData: null
+  property string selectedKey: Model.keyForDate(new Date())
   signal backRequested()
   onViewActiveChanged: { if (viewActive) { refresh(); controller.show() } else close() }
   manageIpc: false
@@ -145,6 +147,7 @@ Panel {
   function goToToday() {
     root.viewYear = today.getFullYear()
     root.viewMonth = today.getMonth()
+    root.selectedKey = Model.keyForDate(today)
   }
 
   function moveMonth(delta) {
@@ -684,7 +687,7 @@ Panel {
                       radius: Style.cornerRadius
                       // Today is outlined, not filled: a lit-up block shouts
                       // over a grid this quiet.
-                      color: "transparent"
+                      color: modelData.key === root.selectedKey ? Qt.alpha(Commons.Color.accent, 0.22) : "transparent"
                       border.width: modelData.today ? Style.spacing.hairline : 0
                       border.color: Style.normalBorderFor(root.contentForeground, Commons.Color.accent)
 
@@ -699,6 +702,19 @@ Panel {
                         font.pixelSize: Style.font.body
                         font.bold: modelData.today
                       }
+                      Row {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.bottom: parent.bottom; anchors.bottomMargin: 1; spacing: 3
+                        Repeater {
+                          model: root.calendarData ? root.calendarData.eventsForDay(modelData.key).slice(0, 4) : []
+                          Rectangle { required property var modelData; width: 4; height: 4; radius: 2; color: modelData.color }
+                        }
+                      }
+                      MouseArea {
+                        anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                        onClicked: { root.selectedKey = modelData.key; root.viewYear = modelData.year; root.viewMonth = modelData.month }
+                      }
+                      Accessible.role: Accessible.Button; Accessible.name: modelData.key
                     }
                   }
                 }
@@ -776,6 +792,34 @@ Panel {
                 foreground: root.contentForeground
                 fontFamily: root.contentFontFamily
                 onClicked: root.moveMonth(1)
+              }
+            }
+          }
+          Row {
+            width: parent.width; spacing: 8
+            Text { width: Math.max(0, parent.width - 42); anchors.verticalCenter: parent.verticalCenter; text: root.calendarData ? root.calendarData.status : "Calendar unavailable"; textFormat: Text.PlainText; color: Qt.alpha(root.contentForeground, 0.65); font.pixelSize: 11; elide: Text.ElideRight }
+            Rectangle {
+              width: 30; height: 30; radius: 8; enabled: !!root.calendarData && root.calendarData.enabled && !root.calendarData.syncing
+              color: Qt.alpha(root.contentForeground, refreshMouse.containsMouse && enabled ? 0.16 : 0.07); opacity: enabled || (root.calendarData && root.calendarData.syncing) ? 1 : 0.4
+              Text { id: syncGlyph; anchors.centerIn: parent; text: "󰑐"; textFormat: Text.PlainText; color: root.contentForeground; font.family: root.contentFontFamily; font.pixelSize: 16
+                RotationAnimation on rotation { running: !!root.calendarData && root.calendarData.syncing && Style.duration(1000) > 0; loops: Animation.Infinite; from: 0; to: 360; duration: 1000 }
+              }
+              MouseArea { id: refreshMouse; anchors.fill: parent; hoverEnabled: true; onClicked: root.calendarData.refresh() }
+              Accessible.role: Accessible.Button; Accessible.name: "Synchronize calendars"
+            }
+          }
+          Column {
+            width: parent.width; spacing: 5
+            Text { text: root.selectedKey; textFormat: Text.PlainText; color: root.contentForeground; font.pixelSize: 13; font.bold: true }
+            Text { visible: !root.calendarData || root.calendarData.eventsForDay(root.selectedKey).length === 0; text: "No events"; textFormat: Text.PlainText; color: Qt.alpha(root.contentForeground, 0.6); font.pixelSize: 12 }
+            Repeater {
+              model: root.calendarData ? root.calendarData.eventsForDay(root.selectedKey) : []
+              Row {
+                required property var modelData
+                width: parent.width; spacing: 8; height: 28
+                Rectangle { width: 4; height: 22; radius: 2; color: modelData.color; anchors.verticalCenter: parent.verticalCenter }
+                Text { width: 62; anchors.verticalCenter: parent.verticalCenter; text: modelData.allDay ? "All day" : modelData.startTime; textFormat: Text.PlainText; color: Qt.alpha(root.contentForeground, 0.65); font.pixelSize: 11; elide: Text.ElideRight }
+                Text { width: Math.max(0, parent.width - 90); anchors.verticalCenter: parent.verticalCenter; text: modelData.title; textFormat: Text.PlainText; color: root.contentForeground; font.pixelSize: 12; elide: Text.ElideRight }
               }
             }
           }

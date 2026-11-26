@@ -4,13 +4,13 @@ Corner (`corner.bar`) is an experimental native Omarchy 4.5 replacement-bar plug
 
 The current implementation is anchored at the bottom-right. It shows a clock and active status indicators, expands on hover, and opens a dashboard on click. The dashboard includes workspaces, a launcher, controls, sliders, system tray, weather and calendar cards. Network, Bluetooth, power, audio, weather and calendar views are adapted into the surface. Existing Omarchy notification and OSD plugins remain in use. User testing confirmed the main clock and interaction baseline before later changes; recent controls, cards and panels still need live testing.
 
-The calendar view currently provides a month grid only. `calendar_backend/` contains an **unconnected, unfinished** Chronica adaptation. It is not an account connection workflow or an event-management interface, and is not started by Corner. No production calendar synchronization is enabled.
+The calendar view displays a month grid with event markers and a selected-day agenda; the dashboard shows the next cached event. An optional one-shot Chronica backend loads cached data and synchronizes on a timer or manual request. It is disabled by default. Local disposable calendars have been tested; online account setup, event editing, and remote provider security review remain unfinished.
 
 ## Requirements
 
 - Omarchy 4.5 with its shell and supported Quickshell services; Hyprland and a Wayland session.
 - Existing Omarchy utilities and installed desktop services used by the adapted panels, including NetworkManager, PipeWire, UPower and BlueZ as applicable.
-- Python 3 for the staged calendar backend and its tests; `secret-tool` and a working Secret Service will be required for credentials. Weather uses `curl` and network services. The shell uses `hyprctl` and `jq` to read the border.
+- Python 3 for optional calendar synchronization and tests; `secret-tool` and a working Secret Service will be required for credentials. Weather uses `curl` and network services. The shell uses `hyprctl` and `jq` to read the border.
 
 Weather uses the Island/Omarchy wttr.in, Open-Meteo and, for automatic location, geo.omarchy.org flows. Weather settings and refresh interval are local; its last response is cached under `${XDG_CACHE_HOME:-~/.cache}/omarchy-corner/`.
 
@@ -32,7 +32,7 @@ To restore the previous bar selection and start Island:
 
 Rollback restores only the previous `bar.id` from the backup, removes the link if it points to this checkout, rescans, and starts the Island service. It does not restore a complete snapshot of every desktop setting. This procedure was exercised during the prototype handover; verify the result in the running session.
 
-User preferences are outside the repository at `${XDG_CONFIG_HOME:-~/.config}/omarchy-corner/settings.json`. `clockFormat`, `dateFormat`, fixed workspace count and weather location/units/refresh interval are connected. Other normalized fields are preparation for future settings and are not all implemented. Corner's calendar account configuration and state are intended for its own XDG directories; keep credentials and personal data out of Git.
+User preferences are outside the repository at `${XDG_CONFIG_HOME:-~/.config}/omarchy-corner/settings.json`. `clockFormat`, `dateFormat`, fixed workspace count and weather location/units/refresh interval are connected. Other normalized fields are preparation for future settings and are not all implemented. Calendar sync is opt-in: set `calendar.enabled` to `true` in that settings file, and optionally set `calendar.syncMinutes` (5–1440; default 15). Chronica calendar sources are stored separately in `${XDG_CONFIG_HOME:-~/.config}/omarchy-corner/calendars.json`, and its cache in `${XDG_STATE_HOME:-~/.local/state}/omarchy-corner/calendar/`. Account setup is not ready; do not use real remote accounts until the remaining security review. Keep credentials and personal data out of Git.
 
 ## Validation
 
@@ -44,4 +44,4 @@ omarchy-shell corner.bar status
 hyprctl monitors -j
 ```
 
-The calendar tests use temporary XDG directories and disposable local events. They do not validate online providers or the calendar UI. See [HANDOFF.md](HANDOFF.md) for the current state and limitations, and [THIRD_PARTY.md](THIRD_PARTY.md) for source and license attribution.
+The calendar tests use temporary XDG directories and disposable local events. They do not validate online providers or pointer interactions in the calendar UI. See [HANDOFF.md](HANDOFF.md) for the current state and limitations, and [THIRD_PARTY.md](THIRD_PARTY.md) for source and license attribution.

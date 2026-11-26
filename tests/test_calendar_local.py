@@ -11,6 +11,22 @@ import unittest
 SCRIPT = Path(__file__).resolve().parents[1] / 'calendar_backend' / 'fetch-events.py'
 
 class LocalCalendarTest(unittest.TestCase):
+    def test_failed_sync_preserves_last_successful_cache(self):
+        with tempfile.TemporaryDirectory() as root:
+            env = dict(os.environ, XDG_CONFIG_HOME=root + '/config', XDG_STATE_HOME=root + '/state')
+            config = Path(root, 'config/omarchy-corner/calendars.json')
+            config.parent.mkdir(parents=True)
+            config.write_text(json.dumps([{'name': 'Local', 'type': 'local', 'enabled': True}]))
+            def sync():
+                run = subprocess.run([sys.executable, str(SCRIPT)], text=True, capture_output=True, env=env, timeout=30, check=True)
+                return json.loads(run.stdout)
+            self.assertEqual(sync()['status'], 'success')
+            cache = Path(root, 'state/omarchy-corner/calendar/calendar-events.json')
+            before = cache.read_bytes()
+            config.write_text(json.dumps([{'name': 'Missing', 'url': 'file://' + root + '/missing.ics', 'enabled': True}]))
+            self.assertEqual(sync()['status'], 'error')
+            self.assertEqual(cache.read_bytes(), before)
+
     def test_refuses_to_save_password_without_keyring(self):
         spec = importlib.util.spec_from_file_location("corner_calendar", SCRIPT)
         module = importlib.util.module_from_spec(spec)

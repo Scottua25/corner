@@ -15,6 +15,8 @@ function normalize(raw) {
     workspaceMode: oneOf(w.mode, ["fixed", "dynamic"], "fixed"),
     controlOrder: idsOnly(c.order), hiddenControls: idsOnly(c.hidden),
     calendarSource: string(cal.source, "default", 80),
+    calendarEnabled: cal.enabled === true,
+    calendarSyncMinutes: Number.isInteger(Number(cal.syncMinutes)) && Number(cal.syncMinutes) >= 5 && Number(cal.syncMinutes) <= 1440 ? Number(cal.syncMinutes) : 15,
     weatherProvider: string(weather.provider, "default", 80), weatherLocation: string(weather.location, "", 160),
     weatherUnits: oneOf(weather.units, ["system", "metric", "imperial"], "system"),
     weatherRefreshMinutes: Number.isInteger(Number(weather.refreshMinutes)) && Number(weather.refreshMinutes) >= 5 && Number(weather.refreshMinutes) <= 1440 ? Number(weather.refreshMinutes) : 30,
