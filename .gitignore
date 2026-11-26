@@ -20,6 +20,9 @@ __pycache__/
 *.pem
 *.key
 **/google-auth.json
+**/settings.json
+**/token*.json
+**/calendar*.sqlite*
 **/calendars.json
 **/calendar-events.json
 **/local-events.json
