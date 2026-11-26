@@ -114,7 +114,7 @@ Item {
       }
       readonly property real idleHeight: Math.max(26, Math.ceil(heroClock.implicitHeight * (14 / 30)) + 8)
       readonly property real idleWidth: Math.ceil(heroClock.implicitWidth * (14 / 30)) + 24
-      readonly property real toolHeight: view === "session" ? 210 : view === "network" ? networkView.preferredContentHeight : view === "bluetooth" ? bluetoothView.preferredContentHeight : view === "power" ? powerView.preferredContentHeight : view === "weather" ? weatherView.preferredContentHeight : view === "calendar" ? calendarView.preferredContentHeight : audioView.preferredContentHeight
+      readonly property real toolHeight: view === "network" ? networkView.preferredContentHeight : view === "bluetooth" ? bluetoothView.preferredContentHeight : view === "power" ? powerView.preferredContentHeight : view === "weather" ? weatherView.preferredContentHeight : view === "calendar" ? calendarView.preferredContentHeight : audioView.preferredContentHeight
       property string view: "dashboard"
       function closeAll() { pinned = false; view = "dashboard"; resetMenu() }
       Component.onCompleted: root.scopes = root.scopes.concat([scope])
@@ -145,7 +145,7 @@ Item {
           id: surface
           anchors.right: parent.right; anchors.bottom: parent.bottom
           width: scope.pinned ? (scope.view !== "dashboard" ? Math.min(win.width, 480) : Math.min(win.width, 440)) : scope.hover ? quickActions.implicitWidth + 24 + (scope.muteIndicator ? 40 : 0) : scope.idleWidth + scope.indicatorCount * 26
-          height: scope.pinned ? (scope.view !== "dashboard" ? Math.min(win.height, Math.max(160, scope.toolHeight + 76)) : Math.min(win.height, dashboardContents.implicitHeight + 70)) : scope.hover ? 60 : scope.idleHeight
+          height: scope.pinned ? (scope.view === "session" ? Math.min(win.height, sessionContent.implicitHeight + 68) : scope.view !== "dashboard" ? Math.min(win.height, Math.max(160, scope.toolHeight + 76)) : Math.min(win.height, dashboardContents.implicitHeight + 70)) : scope.hover ? 60 : scope.idleHeight
           topLeftRadius: Math.min(Commons.Style.cornerRadius, height / 2)
           topRightRadius: 0; bottomLeftRadius: 0; bottomRightRadius: 0
           color: root.bg; clip: true
