@@ -18,7 +18,6 @@ QtObject {
     return merged
   }
   property string accountMessage: ""
-  property string googleState: "missing"
   property string accountPayload: ""
   property string accountAction: ""
   property string accountOutput: ""
@@ -29,7 +28,7 @@ QtObject {
   property bool failed: false
   property int failureCount: 0
   readonly property bool syncing: syncProcess.running
-  readonly property string status: !enabled ? "Calendar sync disabled" : syncing ? "Synchronizing…" : failed ? "Sync failed · showing cached events" : lastSynced ? "Synced " + Qt.formatDateTime(new Date(lastSynced), "MMM d, h:mm AP") : "Not synchronized"
+  readonly property string status: !enabled ? "Calendar sync disabled" : syncing ? "Checking feeds…" : failed ? "Feed retrieval failed · cached events" : lastSynced ? "Feeds retrieved " + Qt.formatDateTime(new Date(lastSynced), "MMM d, h:mm AP") : "Feeds not yet retrieved"
   readonly property var upcoming: findUpcoming()
   readonly property string cachePath: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/omarchy-corner/calendar/calendar-events.json"
   readonly property string scriptPath: decodeURIComponent(String(Qt.resolvedUrl("../calendar_backend/fetch-events.py")).replace(/^file:\/\//, ""))
@@ -59,7 +58,9 @@ QtObject {
       let events = []
       for (let e of source[key]) {
         if (!e || typeof e !== "object" || ++count > 20000) break
-        events.push({ title: String(e.title || "Untitled event").slice(0, 200), calendar: String(e.calendar || "Calendar").slice(0, 100), calendarId: String(e.calendarId || "").slice(0, 128), color: /^#[0-9a-fA-F]{6}$/.test(String(e.color)) ? e.color : "#4A90E2", allDay: !!e.allDay, startTime: String(e.startTime || "").slice(0, 20), endTime: String(e.endTime || "").slice(0, 20), endIso: String(e.endIso || "").slice(0, 64) })
+        let eventUrl = String(e.eventUrl || "")
+        if (!/^https:\/\/(calendar\.google\.com|www\.google\.com)\/calendar\/event\?eid=[A-Za-z0-9_=-]{1,512}$/.test(eventUrl)) eventUrl = ""
+        events.push({ title: String(e.title || "Untitled event").slice(0, 200), calendar: String(e.calendar || "Calendar").slice(0, 100), calendarId: String(e.calendarId || "").slice(0, 128), eventUrl: eventUrl, color: /^#[0-9a-fA-F]{6}$/.test(String(e.color)) ? e.color : "#4A90E2", allDay: !!e.allDay, startTime: String(e.startTime || "").slice(0, 20), endTime: String(e.endTime || "").slice(0, 20), endIso: String(e.endIso || "").slice(0, 64) })
       }
       if (events.length) result[key] = events
       if (count > 20000) break
@@ -100,7 +101,7 @@ QtObject {
   }
   property Timer syncTimer: Timer { onTriggered: root.refresh() }
   property Timer syncDeadline: Timer { interval: 120000; onTriggered: if (root.syncing) syncProcess.running = false }
-  property Timer accountDeadline: Timer { interval: root.accountAction === "google_connect" ? 660000 : 120000; onTriggered: if (root.accountBusy) accountProcess.running = false }
+  property Timer accountDeadline: Timer { interval: 120000; onTriggered: if (root.accountBusy) accountProcess.running = false }
   property Process accountProcess: Process {
     command: ["python3", decodeURIComponent(String(Qt.resolvedUrl("../calendar_backend/accounts.py")).replace(/^file:\/\//, ""))]
     stdinEnabled: true
@@ -112,9 +113,9 @@ QtObject {
       try { reply = JSON.parse(root.accountOutput) } catch(e) {}
       let ok = code === 0 && reply && reply.status === "success"
       if (!ok) root.accountMessage = "Operation failed. Check the account, network and credential store."
+      else if (root.accountAction === "open") { root.accountMessage = ""; if (root.enabled) root.scheduleFromCache(); return }
       else {
         if (Array.isArray(reply.calendars)) root.accountItems = reply.calendars
-        if (typeof reply.google === "string") root.googleState = reply.google
         root.accountMessage = root.accountAction === "list" ? "" : "Calendar account updated"
         if (root.accountAction !== "list") { root.pendingAccountSync = true; Qt.callLater(function() { root.accountRequest("list", {}) }) }
       }

@@ -77,6 +77,7 @@ Item {
   property real borderAngle: 0
   property real brightness: 0.5
   function menu() { if (shell) shell.toggle("omarchy.menu", JSON.stringify({menu:"root"})) }
+  function openCalendarWeb() { Quickshell.execDetached(["python3", decodeURIComponent(String(Qt.resolvedUrl("calendar_backend/web_calendar.py")).replace(/^file:\/\//, ""))]) }
   function readBrightness() { if (!brightnessRead.running) brightnessRead.running = true }
   function setBrightness(v) { brightness = v; pendingBrightness = Math.round(v * 100); if (!brightnessSet.running) flushBrightness() }
   property int pendingBrightness: -1
@@ -466,7 +467,7 @@ Item {
             anchors.fill: parent; anchors.margins: 16; spacing: 8
             visible: scope.pinned && scope.view === "calendar"
             MiniButton { label: "‹"; tip: "Back to dashboard"; onClicked: scope.view = "dashboard" }
-            CalendarPanel.Panel { id: calendarView; width: parent.width; height: parent.height - 44; bar: networkBar; calendarData: calendarBackend; cornerWeekStart: root.preferences.calendarWeekStart; viewActive: scope.pinned && scope.view === "calendar"; onBackRequested: scope.closeAll(); onWeekStartRequested: value => root.updateSetting("calendar", "weekStart", value) }
+            CalendarPanel.Panel { id: calendarView; width: parent.width; height: parent.height - 44; bar: networkBar; calendarData: calendarBackend; cornerWeekStart: root.preferences.calendarWeekStart; viewActive: scope.pinned && scope.view === "calendar"; onBackRequested: scope.closeAll(); onOpenCalendarRequested: root.openCalendarWeb(); onWeekStartRequested: value => root.updateSetting("calendar", "weekStart", value) }
           }
           Column {
             anchors.fill: parent; anchors.margins: 16; spacing: 8
@@ -475,7 +476,7 @@ Item {
               MiniButton { label: "‹"; tip: "Back to dashboard"; onClicked: scope.view = "dashboard" }
               Text { anchors.verticalCenter: parent.verticalCenter; text: "Settings"; textFormat: Text.PlainText; color: root.ink; font.pixelSize: 15; font.bold: true }
             }
-            SettingsPanel { id: settingsView; width: parent.width; height: Math.max(0, parent.height - 44); preferences: root.preferences; calendarSources: calendarBackend.availableCalendars; calendarAccounts: calendarBackend.accountItems; calendarBusy: calendarBackend.accountBusy; calendarMessage: calendarBackend.accountMessage; googleState: calendarBackend.googleState; calendarSyncFailed: calendarBackend.failed; previewTime: clock.date; version: root.manifest && root.manifest.version ? root.manifest.version : "0.1.0"; errorText: root.settingsError; onChange: (group, key, value) => root.updateSetting(group, key, value); onResetRequested: root.resetSettings(); onAccountRequest: (action, data) => calendarBackend.accountRequest(action, data) }
+            SettingsPanel { id: settingsView; width: parent.width; height: Math.max(0, parent.height - 44); preferences: root.preferences; calendarSources: calendarBackend.availableCalendars; calendarAccounts: calendarBackend.accountItems; calendarBusy: calendarBackend.accountBusy; calendarMessage: calendarBackend.accountMessage; calendarSyncFailed: calendarBackend.failed; previewTime: clock.date; version: root.manifest && root.manifest.version ? root.manifest.version : "0.1.0"; errorText: root.settingsError; onChange: (group, key, value) => root.updateSetting(group, key, value); onResetRequested: root.resetSettings(); onAccountRequest: (action, data) => calendarBackend.accountRequest(action, data) }
           }
           QtObject {
             id: networkBar

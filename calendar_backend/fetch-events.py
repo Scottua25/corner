@@ -308,7 +308,7 @@ SYNC_CACHE_DIR = os.path.join(STATE_DIR, "sync-cache")
 # secret-tool) when one runs. The JSON file then holds this marker instead.
 KEYRING_MARK = "@keyring"
 KEYRING_APP = "omarchy-corner-calendar"
-CALENDAR_SECRET_FIELDS = ("username", "password", "jmapToken", "url", "caldavUrl", "jmapUrl")
+CALENDAR_SECRET_FIELDS = ("username", "password", "jmapToken", "url", "caldavUrl", "jmapUrl", "managementUrl")
 GOOGLE_SECRET_FIELDS = ("client_id", "refresh_token", "client_secret")
 # Windowed queries read this far past the window, so a cached answer still
 # covers the window as it moves forward during the next days.
@@ -435,7 +435,7 @@ def save_calendars(calendars):
     write_secure_json(CONFIG_PATH, calendars, mode=0o600)
 
 
-def migrate_secrets_to_keyring():
+def migrate_secrets_to_keyring(include_google=False):
     """Move plaintext secrets of older configs into the keyring, once."""
     try:
         calendars = safe_load_json(CONFIG_PATH, max_bytes=MAX_CONFIG_BYTES)
@@ -449,7 +449,7 @@ def migrate_secrets_to_keyring():
                     changed = stash_secrets(c, CALENDAR_SECRET_FIELDS) or changed
             if changed:
                 write_secure_json(CONFIG_PATH, calendars, mode=0o600)
-        auth = safe_load_json(AUTH_FILE, max_bytes=MAX_CONFIG_BYTES)
+        auth = safe_load_json(AUTH_FILE, max_bytes=MAX_CONFIG_BYTES) if include_google else None
         if isinstance(auth, dict):
             changed = stash_secrets(auth, GOOGLE_SECRET_FIELDS, secret_id="google")
             if "access_token" in auth or "expires_at" in auth:
@@ -1236,6 +1236,24 @@ def parse_ics(content, cal_info, window_start, window_end):
         _feed_work.days = None
 
 
+def safe_event_web_url(value):
+    """Only expose Google Calendar event links, never feed or arbitrary URLs."""
+    value = str(value or "").strip()
+    if not value or len(value) > 2048 or any(ord(c) < 32 for c in value):
+        return ""
+    try:
+        url = urllib.parse.urlsplit(value)
+        query = urllib.parse.parse_qs(url.query, keep_blank_values=True)
+        if (url.scheme != "https" or url.hostname not in ("calendar.google.com", "www.google.com")
+                or url.path != "/calendar/event" or url.fragment or url.username or url.password
+                or set(query) != {"eid"} or len(query["eid"]) != 1
+                or not re.fullmatch(r"[A-Za-z0-9_=-]{1,512}", query["eid"][0])):
+            return ""
+    except ValueError:
+        return ""
+    return value
+
+
 def _parse_ics(content, cal_info, window_start, window_end):
     """
     Parses an ICS file string into structured events within the time window.
@@ -1381,6 +1399,7 @@ def _parse_ics(content, cal_info, window_start, window_end):
             "end_dt": end_dt,
             "date_key": start_dt.strftime("%Y-%m-%d"),
             "meetingUrl": meeting_url or "",
+            "eventUrl": safe_event_web_url(raw_url),
             "meetingProvider": meeting_provider or "",
             "rrule": raw.get("RRULE"),
             # Overrides of one occurrence have no RRULE of their own.
@@ -3740,7 +3759,7 @@ def sync_all_events():
 
     enabled_cals = [
         c for c in calendars
-        if isinstance(c, dict) and c.get("enabled", True) and calendar_kind(c)
+        if isinstance(c, dict) and c.get("enabled", True) and calendar_kind(c) and calendar_kind(c) != "google"
     ]
 
     has_local = any(str(c.get("type", "")).lower() == "local" for c in enabled_cals)
@@ -3866,6 +3885,7 @@ def sync_all_events():
             "startIso": start_iso,
             "endIso": end_iso,
             "meetingUrl": str(evt.get("meetingUrl") or ""),
+            "eventUrl": safe_event_web_url(evt.get("eventUrl") or ""),
             "meetingProvider": str(evt.get("meetingProvider") or ""),
         }
         # Every instance of a recurring event shares its strings in memory, but
@@ -3894,7 +3914,7 @@ def sync_all_events():
             )
         )
 
-    google_auth = google_auth_summary()
+    google_auth = {"authenticated": False, "state": "disabled", "detail": ""}
 
     output_data = {
         "lastSynced": int(time.time()),

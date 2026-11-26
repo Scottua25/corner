@@ -12,9 +12,10 @@ Item {
   property var calendarAccounts: []
   property bool calendarBusy: false
   property string calendarMessage: ""
-  property string googleState: "missing"
   property bool calendarSyncFailed: false
-  property string accountProvider: "google"
+  property string accountProvider: "ics"
+  property string subscriptionDestination: "google"
+  property string destinationTarget: ""
   property string reauthAccount: ""
   property string pendingRemoval: ""
   property string category: "Appearance"
@@ -175,24 +176,25 @@ Item {
           Note { text: "Visibility affects the agenda, event markers and card." }
           Label { text: "Accounts"; font.bold: true }
           Note { visible: root.calendarMessage !== ""; text: root.calendarMessage }
-          Choice { label: "Add account"; values: ["google", "icloud", "caldav", "ics", "local"]; labels: ["Google", "iCloud", "CalDAV", "ICS", "Local"]; current: root.accountProvider; onChanged: value => { root.accountProvider = value; root.reauthAccount = "" } }
+          Choice { label: "Add calendar"; values: ["ics", "icloud", "caldav", "local"]; labels: ["iCal feed", "iCloud", "CalDAV", "Local"]; current: root.accountProvider; onChanged: value => { root.accountProvider = value; root.reauthAccount = "" } }
           Note { visible: root.accountProvider !== "local"; text: "Remote account connections are experimental and have not yet been tested against a live provider." }
-          Note { visible: root.accountProvider === "google"; text: "Google sign-in needs a Corner-owned OAuth application. A project owner can import a Desktop client below until a shared application is available." }
+          Note { visible: root.accountProvider === "ics"; text: "Read-only subscription. In Google Calendar open Settings → your calendar → Integrate calendar, then copy its Secret address in iCal format. Keep the address private; Google controls when the feed updates." }
           Note { visible: !!root.reauthAccount; text: "Enter updated credentials for the selected CalDAV account." }
-          Input { id: clientPath; visible: root.accountProvider === "google"; label: "Desktop OAuth client file (advanced)"; value: ""; limit: 1024 }
           Input { id: accountName; visible: root.accountProvider === "ics" || root.accountProvider === "local"; label: "Calendar name"; value: ""; limit: 100 }
           Input { id: accountUrl; visible: root.accountProvider === "ics" || (root.accountProvider === "caldav" && !root.reauthAccount); label: root.accountProvider === "ics" ? "Private subscription URL" : "CalDAV server URL"; value: ""; limit: 4096; secret: true }
+          Choice { visible: root.accountProvider === "ics"; label: "Web destination"; values: ["google", "browser", "none"]; labels: ["Google", "Custom URL", "None"]; current: root.subscriptionDestination; onChanged: value => root.subscriptionDestination = value }
+          Input { id: addManagementUrl; visible: root.accountProvider === "ics" && root.subscriptionDestination === "browser"; label: "Calendar web app URL (HTTPS)"; value: ""; limit: 4096; secret: true }
           Input { id: accountUser; visible: root.accountProvider === "icloud" || root.accountProvider === "caldav"; label: "Account username"; value: ""; limit: 256; secret: true }
           Input { id: accountPassword; visible: root.accountProvider === "icloud" || root.accountProvider === "caldav"; label: "App-specific password"; value: ""; limit: 1024; secret: true }
           Press {
-            label: root.calendarBusy ? "Working…" : root.accountProvider === "google" || root.reauthAccount ? "Connect / reauthenticate" : "Add calendar"
-            enabled: !root.calendarBusy && (root.accountProvider !== "google" || clientPath.text.length > 0 || root.googleState === "ok" || root.googleState === "revoked")
+            label: root.calendarBusy ? "Working…" : root.reauthAccount ? "Reauthenticate" : "Add calendar"
+            enabled: !root.calendarBusy
             onClicked: {
-              let data = {name: accountName.text, url: accountUrl.text, username: accountUser.text, password: accountPassword.text, provider: root.accountProvider, clientPath: clientPath.text, accountId: root.reauthAccount}
-              let action = root.accountProvider === "google" ? "google_connect" : root.reauthAccount ? "reauth_caldav" : root.accountProvider === "local" ? "add_local" : root.accountProvider === "ics" ? "add_ics" : "add_caldav"
+              let data = {name: accountName.text, url: accountUrl.text, username: accountUser.text, password: accountPassword.text, provider: root.accountProvider, accountId: root.reauthAccount, webDestination: root.subscriptionDestination, managementUrl: addManagementUrl.text}
+              let action = root.reauthAccount ? "reauth_caldav" : root.accountProvider === "local" ? "add_local" : root.accountProvider === "ics" ? "add_ics" : "add_caldav"
               root.accountRequest(action, data)
               root.reauthAccount = ""
-              accountUrl.text = ""; accountUser.text = ""; accountPassword.text = ""; clientPath.text = ""
+              accountUrl.text = ""; accountUser.text = ""; accountPassword.text = ""; addManagementUrl.text = ""
             }
           }
           Press { visible: !!root.reauthAccount; label: "Cancel reauthentication"; onClicked: root.reauthAccount = "" }
@@ -201,17 +203,21 @@ Item {
             Column {
               required property var modelData
               width: parent.width; spacing: 4
-              Label { width: parent.width; text: modelData.name + " · " + modelData.provider + " · " + root.connectionLabel(modelData.id) }
+              Label { width: parent.width; text: modelData.name + " · " + modelData.provider + (modelData.provider === "ics" ? " · read-only" : "") + " · " + root.connectionLabel(modelData.id) }
               Row { spacing: 5
                 Press { label: root.pendingRemoval === modelData.accountId ? "Confirm removal" : "Remove account"; enabled: !root.calendarBusy; onClicked: { if (root.pendingRemoval === modelData.accountId) { root.accountRequest("remove", {accountId: modelData.accountId}); root.pendingRemoval = "" } else root.pendingRemoval = modelData.accountId } }
                 Press { visible: modelData.writable; label: root.preferences.calendarDefaultId === modelData.id ? "Default" : "Set default"; onClicked: root.change("calendar", "defaultCalendarId", modelData.id) }
                 Rectangle { width: 12; height: 12; radius: 6; color: modelData.color; anchors.verticalCenter: parent.verticalCenter }
                 Press { label: "Color"; enabled: !root.calendarBusy; onClicked: { let colors = ["#4A90E2", "#a6e3a1", "#f5c211", "#e01b24", "#6d4aff"]; let i = colors.indexOf(modelData.color); root.accountRequest("color", {id: modelData.id, color: colors[(i + 1) % colors.length]}) } }
               }
+              Choice { label: "Web destination"; values: ["none", "google", "browser"]; labels: ["None", "Google", "Custom URL"]; current: modelData.webDestination || "none"; onChanged: value => { if (value === "browser") root.destinationTarget = modelData.id; else root.accountRequest("destination", {id:modelData.id, destination:value}) } }
+              Input { id: savedManagementUrl; visible: root.destinationTarget === modelData.id; label: "Calendar web app URL (HTTPS)"; value: ""; limit: 4096; secret: true }
+              Press { visible: root.destinationTarget === modelData.id; label: "Save web destination"; enabled: !root.calendarBusy; onClicked: { root.accountRequest("destination", {id:modelData.id, destination:"browser", managementUrl:savedManagementUrl.text}); savedManagementUrl.text = ""; root.destinationTarget = "" } }
+              Press { visible: modelData.webDestination && modelData.webDestination !== "none"; label: "Open calendar web app"; enabled: !root.calendarBusy; onClicked: root.accountRequest("open", {id:modelData.id}) }
               Press { visible: modelData.provider === "caldav"; label: "Reauthenticate"; enabled: !root.calendarBusy; onClicked: { root.accountProvider = "caldav"; root.reauthAccount = modelData.accountId; settingsScroll.contentY = 0 } }
             }
           }
-          Note { text: "Removal affects all calendars in an account. Default destination is reserved for future event editing. Credentials and private URLs require the system credential store." }
+          Note { text: "Feed retrieval does not confirm that recent changes are present. Removal affects all calendars in an account. Private URLs require the system credential store." }
         }
         Column {
           width: parent.width; spacing: 8; visible: root.category === "Behavior"

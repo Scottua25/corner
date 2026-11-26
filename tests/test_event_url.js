@@ -1,0 +1,18 @@
+const assert = require('assert');
+const fs = require('fs');
+const vm = require('vm');
+const context = { Date, encodeURIComponent };
+vm.createContext(context);
+vm.runInContext(fs.readFileSync('calendar/EventUrl.js', 'utf8').replace(/^\.pragma library\s*/, ''), context);
+const timed = context.build({title:'Team & café', date:'2026-03-08', start:'09:15', end:'10:30', location:'A/B', description:'One & two'});
+const params = new URL(timed).searchParams;
+assert.strictEqual(params.get('text'), 'Team & café');
+assert.strictEqual(params.get('location'), 'A/B');
+assert.strictEqual(params.get('details'), 'One & two');
+assert.strictEqual(params.get('dates'), '20260308T131500Z/20260308T143000Z');
+const allDay = new URL(context.build({title:'Holiday', date:'2026-12-31', allDay:true})).searchParams;
+assert.strictEqual(allDay.get('dates'), '20261231/20270101');
+assert.throws(() => context.build({title:'Invalid', date:'2026-03-08', start:'02:30', end:'04:00'}));
+assert.throws(() => context.build({title:'Invalid', date:'2026-02-30', allDay:true}));
+assert.throws(() => context.build({title:'Invalid', date:'2026-01-01', start:'12:00', end:'11:00'}));
+console.log('Google event URL and local time validation passed');

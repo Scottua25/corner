@@ -23,7 +23,7 @@ def load(name, filename):
 
 
 fe = load("corner_fetch", "fetch-events.py")
-ga = load("corner_google_auth", "google-auth.py")
+web = load("corner_web_calendar", "web_calendar.py")
 
 
 def config():
@@ -61,6 +61,18 @@ def secure_url(value):
     return value
 
 
+def same_resource(a, b):
+    a, b = urlsplit(a), urlsplit(b)
+    return (a.hostname or "").lower() == (b.hostname or "").lower() and a.port == b.port and a.path.rstrip("/") == b.path.rstrip("/")
+
+
+def management_url(value):
+    value = secure_url(value)
+    if urlsplit(value).scheme != "https":
+        raise ValueError("Web destinations must use HTTPS")
+    return value
+
+
 def public_entry(entry):
     color = str(entry.get("color") or "")
     if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
@@ -68,7 +80,8 @@ def public_entry(entry):
     return {"id": fe.stable_calendar_id(entry), "accountId": str(entry.get("accountId") or fe.stable_calendar_id(entry)),
             "name": safe_name(entry.get("name")), "provider": fe.calendar_kind(entry),
             "color": color, "enabled": bool(entry.get("enabled", True)),
-            "writable": bool(entry.get("writable") or fe.calendar_kind(entry) in ("local", "caldav"))}
+            "writable": bool(entry.get("writable") or fe.calendar_kind(entry) in ("local", "caldav")),
+            "webDestination": entry.get("webDestination", "none")}
 
 
 def run(payload):
@@ -76,7 +89,7 @@ def run(payload):
     fe.migrate_secrets_to_keyring()
     entries = config()
     if action == "list":
-        return {"status": "success", "calendars": [public_entry(e) for e in entries], "google": fe.google_auth_summary()["state"]}
+        return {"status": "success", "calendars": [public_entry(e) for e in entries]}
     if action == "add_local":
         if any(fe.calendar_kind(e) == "local" for e in entries):
             raise ValueError("Only one local calendar is supported")
@@ -84,7 +97,14 @@ def run(payload):
         entries.append({"id": identifier, "accountId": identifier, "name": safe_name(payload.get("name") or "Local Calendar"), "type": "local", "color": "#a6e3a1", "enabled": True})
     elif action == "add_ics":
         url = secure_url(payload.get("url"))
-        entry = {"id": "ics:" + uuid.uuid4().hex, "name": safe_name(payload.get("name")), "url": url, "color": "#4A90E2", "enabled": True}
+        destination = str(payload.get("webDestination") or "none")
+        if destination not in ("none", "google", "browser"):
+            raise ValueError("Invalid web destination")
+        entry = {"id": "ics:" + uuid.uuid4().hex, "name": safe_name(payload.get("name")), "url": url, "color": "#4A90E2", "enabled": True, "webDestination": destination}
+        if destination == "browser":
+            entry["managementUrl"] = management_url(payload.get("managementUrl"))
+            if same_resource(entry["managementUrl"], url):
+                raise ValueError("A subscription URL cannot be used as a management destination")
         entry["accountId"] = entry["id"]
         now = datetime.now()
         if fe.fetch_calendar(entry, now - timedelta(days=45), now + timedelta(days=90)).get("status") != "ok":
@@ -113,30 +133,6 @@ def run(payload):
         for entry in targets:
             entry["username"] = username
             entry["password"] = password
-    elif action == "google_connect":
-        path = str(payload.get("clientPath") or "")
-        if path:
-            data = fe.safe_load_json(path, max_bytes=fe.MAX_CONFIG_BYTES)
-            client = data.get("installed", {}) if isinstance(data, dict) else {}
-        else:
-            client = ga.load_saved_auth()
-        if not client.get("client_id") or not client.get("client_secret"):
-            raise ValueError("A project OAuth Desktop client is not configured")
-        # Verify the keyring before asking the user to authorize.
-        sid = "probe-" + uuid.uuid4().hex
-        if fe._secret_tool(["store", "--label", "Corner credential-store check", "application", fe.KEYRING_APP, "secret-id", sid, "field", "probe"], "test") is None:
-            raise RuntimeError("Credential store unavailable")
-        fe._secret_tool(["clear", "application", fe.KEYRING_APP, "secret-id", sid])
-        ga.authorize(client["client_id"], client["client_secret"])
-        token = fe.get_google_access_token()
-        if not token:
-            raise RuntimeError("Google authorization could not be verified")
-        calendars = fe.google_list("https://www.googleapis.com/calendar/v3/users/me/calendarList", {"minAccessRole": "reader"}, token)
-        existing = {e.get("googleCalendarId") for e in entries}
-        for item in calendars[:50]:
-            cid = str(item.get("id") or "")
-            if cid and cid not in existing:
-                entries.append({"id": "google:" + uuid.uuid4().hex, "accountId": "google", "name": safe_name(item.get("summaryOverride") or item.get("summary") or "Google Calendar"), "googleCalendarId": cid, "color": item.get("backgroundColor") if re.fullmatch(r"#[0-9a-fA-F]{6}", str(item.get("backgroundColor") or "")) else "#4A90E2", "enabled": True, "writable": item.get("accessRole") in ("owner", "writer")})
     elif action == "remove":
         account_id = str(payload.get("accountId") or "")
         if not account_id or not any(str(e.get("accountId") or fe.stable_calendar_id(e)) == account_id for e in entries):
@@ -164,6 +160,34 @@ def run(payload):
         if not match:
             raise ValueError("Calendar not found")
         match["color"] = color
+    elif action == "destination":
+        identifier, destination = str(payload.get("id") or ""), str(payload.get("destination") or "")
+        match = next((entry for entry in entries if fe.stable_calendar_id(entry) == identifier), None)
+        if not match or destination not in ("none", "google", "browser"):
+            raise ValueError("Invalid calendar destination")
+        if destination == "browser":
+            destination_url = management_url(payload.get("managementUrl"))
+            resolved = fe.reveal_secrets(match, fe.CALENDAR_SECRET_FIELDS)
+            if resolved.get("url") and same_resource(destination_url, resolved["url"]):
+                raise ValueError("A subscription URL cannot be used as a management destination")
+            match["managementUrl"] = destination_url
+        match["webDestination"] = destination
+    elif action == "open":
+        identifier = str(payload.get("id") or "")
+        match = next((entry for entry in entries if fe.stable_calendar_id(entry) == identifier), None)
+        if not match:
+            raise ValueError("Calendar not found")
+        if match.get("webDestination") == "google":
+            web.open_google()
+        elif match.get("webDestination") == "browser":
+            resolved = fe.reveal_secrets(match, fe.CALENDAR_SECRET_FIELDS)
+            url = management_url(resolved.get("managementUrl"))
+            if resolved.get("url") and same_resource(url, resolved["url"]):
+                raise ValueError("Cannot open a subscription URL")
+            web.open_browser(url)
+        else:
+            raise ValueError("No web destination configured")
+        return {"status": "success"}
     else:
         raise ValueError("Unknown calendar operation")
     fe.save_calendars(entries)

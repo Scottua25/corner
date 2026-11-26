@@ -51,11 +51,20 @@ class CalendarAccountsTest(unittest.TestCase):
                 return ''
             url = 'https://calendar.invalid/private-token'
             with mock.patch.object(module.fe, '_secret_tool', side_effect=secret_tool), mock.patch.object(module.fe, 'fetch_calendar', return_value={'status': 'ok'}):
-                module.run({'action': 'add_ics', 'name': 'Private', 'url': url})
+                result = module.run({'action': 'add_ics', 'name': 'Private', 'url': url})
+                identifier = result['calendars'][0]['id']
                 data = Path(module.fe.CONFIG_PATH).read_text()
                 self.assertNotIn(url, data)
                 self.assertEqual(json.loads(data)[0]['url'], '@keyring')
                 self.assertEqual(module.fe.load_calendars()[0]['url'], url)
+                with self.assertRaises(ValueError):
+                    module.run({'action': 'destination', 'id': identifier, 'destination': 'browser', 'managementUrl': url + '?copy=1'})
+                destination = 'https://calendar.invalid/manage?private=value'
+                module.run({'action': 'destination', 'id': identifier, 'destination': 'browser', 'managementUrl': destination})
+                self.assertNotIn(destination, Path(module.fe.CONFIG_PATH).read_text())
+                with mock.patch.object(module.web, 'open_browser') as opener:
+                    module.run({'action': 'open', 'id': identifier})
+                    opener.assert_called_once_with(destination)
 
     def test_calendar_ids_distinguish_duplicate_names(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {'XDG_CONFIG_HOME': tmp + '/config', 'XDG_STATE_HOME': tmp + '/state'}):

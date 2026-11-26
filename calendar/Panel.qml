@@ -22,6 +22,8 @@ Panel {
   readonly property real preferredContentHeight: keyCatcher.implicitHeight
   property bool viewActive: false
   property var calendarData: null
+  property bool creatingEvent: false
+  signal openCalendarRequested()
   property string cornerWeekStart: "locale"
   signal weekStartRequested(string value)
   property string selectedKey: Model.keyForDate(new Date())
@@ -118,6 +120,7 @@ Panel {
     // Dismissing the panel mid-edit would otherwise leave the inputs up,
     // waiting behind a closed popup for the next time it opens.
     if (root.editingLife) root.cancelEditingLife()
+    root.creatingEvent = false
     root.controller.hide()
   }
 
@@ -144,6 +147,13 @@ Panel {
   function refresh() {
     root.today = new Date()
     root.goToToday()
+  }
+
+  function beginEvent() {
+    eventForm.begin(root.selectedKey)
+    root.creatingEvent = true
+    calendarScroll.contentY = 0
+    eventForm.forceActiveFocus()
   }
 
   function goToToday() {
@@ -267,9 +277,9 @@ Panel {
       id: keyCatcher
       property alias bornField: bornField
       property alias expectancyField: expectancyField
-      implicitHeight: calendarColumn.implicitHeight
+      implicitHeight: root.creatingEvent ? eventForm.implicitHeight : calendarColumn.implicitHeight
       anchors.fill: parent
-      blocked: root.editingLife
+      blocked: root.editingLife || root.creatingEvent
       onMoveRequested: function(dx, dy) {
         if (dx !== 0) root.moveMonth(dx)
         if (dy !== 0) root.moveYear(dy)
@@ -289,19 +299,41 @@ Panel {
       Flickable {
         id: calendarScroll
         anchors.fill: parent
-        contentWidth: calendarColumn.width
-        contentHeight: calendarColumn.implicitHeight
+        contentWidth: root.creatingEvent ? eventForm.width : calendarColumn.width
+        contentHeight: root.creatingEvent ? eventForm.implicitHeight : calendarColumn.implicitHeight
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         interactive: contentHeight > height || contentWidth > width
 
+        EventForm {
+          id: eventForm; width: calendarScroll.width; height: implicitHeight; visible: root.creatingEvent
+          foreground: root.contentForeground; fontFamily: root.contentFontFamily
+          onBackRequested: { root.creatingEvent = false; calendarScroll.contentY = 0; keyCatcher.forceActiveFocus() }
+        }
+
         Column {
           id: calendarColumn
+          visible: !root.creatingEvent
           // Never narrower than the grid. The popup width is capped to what
           // the screen allows, and a fixed seven-column grid would otherwise
           // lose its last days off the edge instead of scrolling.
           width: Math.max(calendarScroll.width, gridColumn.width)
           spacing: Style.space(8)
+
+          Row {
+            width: parent.width; spacing: 8
+            Repeater {
+              model: ["Open Calendar", "New event"]
+              Rectangle {
+                required property string modelData
+                width: (parent.width - 8) / 2; height: 32; radius: 8
+                color: Qt.alpha(root.contentForeground, toolMouse.pressed ? 0.23 : toolMouse.containsMouse ? 0.16 : 0.08)
+                Text { anchors.centerIn: parent; text: modelData; textFormat: Text.PlainText; color: root.contentForeground; font.family: root.contentFontFamily; font.pixelSize: 12 }
+                MouseArea { id: toolMouse; anchors.fill: parent; hoverEnabled: true; onClicked: { if (modelData === "Open Calendar") root.openCalendarRequested(); else root.beginEvent() } }
+                Accessible.role: Accessible.Button; Accessible.name: modelData
+              }
+            }
+          }
 
           // ---- Hero: today, centered. Once the view has stepped back
           //      it is also the way home — clicking the date you are
@@ -810,6 +842,7 @@ Panel {
               Accessible.role: Accessible.Button; Accessible.name: "Synchronize calendars"
             }
           }
+          Text { width: parent.width; text: "Feed updates may lag behind changes in your calendar."; textFormat: Text.PlainText; color: Qt.alpha(root.contentForeground, 0.6); font.pixelSize: 11; wrapMode: Text.WordWrap }
           Column {
             width: parent.width; spacing: 5
             Text { text: root.selectedKey; textFormat: Text.PlainText; color: root.contentForeground; font.pixelSize: 13; font.bold: true }
@@ -822,6 +855,9 @@ Panel {
                 Rectangle { width: 4; height: 22; radius: 2; color: modelData.color; anchors.verticalCenter: parent.verticalCenter }
                 Text { width: 62; anchors.verticalCenter: parent.verticalCenter; text: modelData.allDay ? "All day" : modelData.startTime; textFormat: Text.PlainText; color: Qt.alpha(root.contentForeground, 0.65); font.pixelSize: 11; elide: Text.ElideRight }
                 Text { width: Math.max(0, parent.width - 90); anchors.verticalCenter: parent.verticalCenter; text: modelData.title; textFormat: Text.PlainText; color: root.contentForeground; font.pixelSize: 12; elide: Text.ElideRight }
+                MouseArea { anchors.fill: parent; enabled: !!modelData.eventUrl; cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor; onClicked: Qt.openUrlExternally(modelData.eventUrl) }
+                Accessible.role: modelData.eventUrl ? Accessible.Button : Accessible.StaticText
+                Accessible.name: modelData.title + (modelData.eventUrl ? ", open event" : "")
               }
             }
           }
