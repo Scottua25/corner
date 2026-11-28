@@ -2,6 +2,7 @@
 
 ## Latest checkpoint and next session
 
+- First optimization round: `74a24fb` gates network collection by view and separates traffic samples from slower reachability probes; `d086abb` removes dashboard-triggered power polling and uses native profile state; `3eca10d` adds an independent, default-enabled weather updates preference. The visibility-aware collection policy is in AGENTS.md. See the follow-up in [PERFORMANCE_AUDIT.md](PERFORMANCE_AUDIT.md) for focused live lifecycle checks and their limitations. Original settings were restored; Corner remains active. Interactive confirmation of network and power details, weather settings, and longer-term scheduled refreshes remains useful.
 - The initial comparative performance assessment is recorded in [PERFORMANCE_AUDIT.md](PERFORMANCE_AUDIT.md). No optimization was implemented. Profile open network, power and audio panels first; repeat measurements before attributing causes. A true weather-disabled baseline was unavailable because hiding the card does not disable its backend. The short runs are not a final release benchmark.
 - The user has completed live testing of the settings refinements through `6205390` and reports that all settings and controls appear to function as intended. The settings, four-corner positioning and hybrid iCal/browser calendar workflow are accepted baselines.
 - After profiling and optimizing measured bottlenecks, prioritize installation/update/rollback reliability, final regression testing and public-release preparation. Do not infer gains from incomparable measurements.

@@ -16,7 +16,7 @@ The agenda scrolls independently of the month grid and uses separate time and ti
 - Existing Omarchy utilities and installed desktop services used by the adapted panels, including NetworkManager, PipeWire, UPower and BlueZ as applicable.
 - Python 3 for optional calendar synchronization and tests; `secret-tool` and a working Secret Service will be required for credentials. Weather uses `curl` and network services. The shell uses `hyprctl` and `jq` to read the border.
 
-Weather uses the Island/Omarchy wttr.in, Open-Meteo and, for automatic location, geo.omarchy.org flows. Corner's weather location is shared by its settings and weather panel; a blank location selects automatic detection. An older location stored only in Omarchy's separate weather settings must be entered in Corner to keep using it. The refresh interval is local; the last response is cached under `${XDG_CACHE_HOME:-~/.cache}/omarchy-corner/`.
+Weather uses the Island/Omarchy wttr.in, Open-Meteo and, for automatic location, geo.omarchy.org flows. Corner's weather location is shared by its settings and weather panel; a blank location selects automatic detection. An older location stored only in Omarchy's separate weather settings must be entered in Corner to keep using it. Weather updates can be disabled in Weather settings independently of card visibility; disabling stops weather requests while retaining cached data and preferences. The refresh interval is local; the last response is cached under `${XDG_CACHE_HOME:-~/.cache}/omarchy-corner/`.
 
 ## Local activation and rollback
 

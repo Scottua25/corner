@@ -1,5 +1,13 @@
 # Performance audit — 2026-11-28
 
+## First optimization round — follow-up
+
+The baseline below remains historical. Network details are fetched on entry and when the native connection changes; the verbose helper's reachability probes now run on a separate 30-second open-panel interval, while a lightweight byte-counter read runs every three seconds only in the network view. Signal fallback, band polling and captive-portal checks are also gated by panel visibility. Power no longer refreshes on dashboard activation: UPower and Quickshell's power-profile service supply the dashboard state, the profile list is retrieved on entering power management, and the remaining detailed helpers refresh only there. Weather now has a persistent update preference independent of card visibility; disabled weather keeps cached data and stops requests and refresh/retry timers.
+
+Focused live checks used the existing active session, not a repeat of the comparison. Temporary runtime instrumentation confirmed network byte samples and both collection timers active in the open view and stopped after closing. During one eight-second open-power sample, a 0.1-second process-tree scan observed `omarchy-system-stats`, `top`, `omarchy-battery-status` and `upower`; none of those names appeared in a five-second sample after closing. Short-lived processes can be missed and these unequal short windows are not a quantitative before/after benchmark. The network scan likewise missed short-lived collectors, so timer and sample state, not process counts, establish that lifecycle check.
+
+With weather disabled through a temporary preference, opening the view and forcing a refresh did not start a fetch or change the cached timestamp. The same check passed after a shell restart with weather disabled. Opening the enabled view with fresh data did not start a fetch in the observed two seconds. The original settings were restored byte-for-byte, including the prior enabled state. Visual interaction and longer-term scheduled refreshes still need user testing; these checks do not measure power savings or establish a network-request rate.
+
 This is a baseline assessment, not an optimization or a release benchmark. Corner's idle process-group CPU and PSS were close to the stock-bar comparison in this short run. The open network, audio and power views are more promising targets for investigation than the idle dashboard. The measurements do not establish that any particular component caused the observed CPU use.
 
 ## Method
