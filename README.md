@@ -6,7 +6,7 @@ The current implementation is anchored at the bottom-right. It shows a clock and
 
 The calendar view displays cached events from local calendars, read-only iCalendar subscriptions and experimental CalDAV sources. Google Calendar uses a private iCalendar subscription for display; no Google Cloud project or OAuth registration is required. The calendar panel can open an existing Google Calendar web app or the default browser, and its New event form opens a prefilled Google Calendar draft for the user to review and save. Native editing for local and CalDAV calendars remains future work. Two private Google feeds have been exercised in the running installation; other remote providers remain unverified.
 
-The agenda scrolls independently of the month grid and uses separate time and title columns. Feed reconciliation handles deletions and supported recurrence exceptions while preserving the cache on failed retrieval. An unresolved discrepancy remains: some recurring entries absent from Google's web view were present in its freshly retrieved feed. Feed contents are not silently discarded. `RANGE=THISANDFUTURE` and sub-daily recurrence rules are unsupported and fail safely instead of replacing the cache with partial results. See [HANDOFF.md](HANDOFF.md) for the investigation and remaining visual tests.
+The agenda scrolls independently of the month grid and uses separate time and title columns. Feed reconciliation handles deletions and supported recurrence exceptions while preserving the cache on failed retrieval. `RANGE=THISANDFUTURE` and sub-daily recurrence rules are unsupported and fail safely instead of replacing the cache with partial results. See [HANDOFF.md](HANDOFF.md) for remaining visual tests.
 
 ## Requirements
 
@@ -35,6 +35,21 @@ To restore the previous bar selection and start Island:
 Rollback restores only the previous `bar.id` from the backup, removes the link if it points to this checkout, rescans, and starts the Island service. It does not restore a complete snapshot of every desktop setting. This procedure was exercised during the prototype handover; verify the result in the running session.
 
 User preferences are outside the repository at `${XDG_CONFIG_HOME:-~/.config}/omarchy-corner/settings.json`. The dashboard footer gear opens embedded settings for supported appearance, workspaces, controls, weather, calendar and behavior preferences. Changes are validated, saved atomically and applied live; reset preserves unrecognized fields. Bottom-right is the only implemented screen position; the other positions, weather provider selection and configurable panel dismissal are marked unavailable. Vertical workspace sidebar position can be set to Automatic, Left or Right. Calendar visibility filters use stable calendar IDs; legacy name-based filters are retained for compatibility. Calendar sync is opt-in and can be enabled in Calendar settings; its interval is 5–1440 minutes (default 15). Chronica calendar sources are stored separately in `${XDG_CONFIG_HOME:-~/.config}/omarchy-corner/calendars.json`, and its cache in `${XDG_STATE_HOME:-~/.local/state}/omarchy-corner/calendar/`. To add a Google feed, open Calendar settings in Corner, choose iCal feed, and enter a name and the secret address from Google Calendar Settings → your calendar → Integrate calendar. Paste that address only into Corner, not chat or logs. A working Secret Service and `secret-tool` are required; private subscription URLs and remote credentials are stored in the credential store and operations fail closed when unavailable. Calendar settings offer Google, custom browser URL or no web destination per calendar. A successful feed retrieval does not guarantee recent Google changes have reached its feed; cached data remains available on retrieval failure. Saving a browser draft is completed in Google Calendar and is not reported by Corner as synchronized. Keep credentials and personal data out of Git.
+
+## Troubleshooting
+
+### Obsolete recurring Google Calendar events
+
+Google's iCalendar feed can retain an open-ended recurring series even when future occurrences no longer appear in Google Calendar's web interface. Corner displays the events supplied by the feed; a successful refresh may continue to show them until the feed changes.
+
+For a series you want to remove, the following workaround was verified in live testing:
+
+1. Search Google Calendar for the obsolete recurring event.
+2. Locate a historical occurrence that is still present.
+3. Delete that occurrence and choose **This and following events**. This also deletes the selected historical occurrence.
+4. Refresh the calendar feed in Corner. Google controls when feed changes become available, so the update may not appear immediately.
+
+A [Google Calendar community discussion](https://www.reddit.com/r/GoogleCalendar/comments/1shrcrc/zombie_repeating_calendar_events_showing_up_in/) describes a similar issue and workaround.
 
 ## Validation
 
