@@ -1,5 +1,15 @@
 # Performance audit — 2026-11-28
 
+## Second optimization round — follow-up
+
+Bluetooth continues to use Quickshell's native adapter and device notifications. Discovery is now an explicit action in the Bluetooth view, with an `S` keyboard shortcut, and only panel-started discovery is stopped when the request ends or the view closes. Existing discovery by another client is not adopted as the panel's own. The bounded stop retry remains to handle a BlueZ start confirmation arriving after the panel closes.
+
+Audio's input peak monitor was already visibility-gated. Panel-only PipeWire object trackers, physical-output resolution, availability helpers and model refreshes now run only while the audio view is open; pending panel-specific work is stopped on exit. Native graph changes trigger debounced availability checks. A 15-second visible-only fallback remains because the native node model does not provide all port/jack availability information, and the source helper is skipped unless an untyped node could require it. The dashboard retains its native default-sink bindings. No changes were made to Omarchy's shared services.
+
+In a short live check with temporary instrumentation, opening Bluetooth left discovery off, requesting it started discovery, and both closing the panel and cancelling an active request stopped the panel-owned scan. With an available input, the audio peak monitor and availability timer were active while the audio view was open and inactive after closing; its trackers were likewise released. Instrumentation was removed and the unmodified committed implementation reactivated. These checks do not establish physical pairing, every audio device/port transition, audible volume behavior or meter rendering; those remain appropriate live tests. No comparative benchmark was repeated.
+
+The brief review of remaining Corner timers found clock ticks, interaction timers, view-gated panel work, and enabled weather/calendar scheduling; no additional clear violation was changed. The historical baseline and first-round notes below remain useful for context, not new measurements.
+
 ## First optimization round — follow-up
 
 The baseline below remains historical. Network details are fetched on entry and when the native connection changes; the verbose helper's reachability probes now run on a separate 30-second open-panel interval, while a lightweight byte-counter read runs every three seconds only in the network view. Signal fallback, band polling and captive-portal checks are also gated by panel visibility. Power no longer refreshes on dashboard activation: UPower and Quickshell's power-profile service supply the dashboard state, the profile list is retrieved on entering power management, and the remaining detailed helpers refresh only there. Weather now has a persistent update preference independent of card visibility; disabled weather keeps cached data and stops requests and refresh/retry timers.
