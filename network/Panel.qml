@@ -37,7 +37,7 @@ Panel {
   property var info: ({})  // { iface, type, ip, prefix, gateway, speed, duplex, ssid, signal, freq, bitrate, rx_bytes, tx_bytes, router_ping_ms, internet_ping_ms }
 
   // Throughput tracking. Rates are computed as deltas between successive
-  // `omarchy-network-status --verbose` samples (~1.5s apart via detailsPoll).
+  // byte-counter samples. Reachability diagnostics run separately and less often.
   // We hold "prev" alongside a timestamp so the first sample after open or
   // after an interface switch doesn't manufacture a spike.
   property real prevRxBytes: 0
@@ -325,6 +325,12 @@ Panel {
       // the 100ms window reuses the running timer and re-enables the scanner
       // almost immediately, undoing the deferral #6605 restored.
       scanRestart.stop()
+      scanDone.stop()
+      detailsProc.running = false
+      trafficProc.running = false
+      activeApSignalProc.running = false
+      dnsProc.running = false
+      bandProc.running = false
       // Reset throughput tracking so the next open doesn't compute a fake
       // rate from a sample taken minutes ago.
       prevSampleTime = 0
@@ -448,7 +454,7 @@ Panel {
   // Filled by activeApSignalPoll from nmcli while the connected network has no
   // strength of its own to report.
   property int activeApSignal: -1
-  readonly property bool needsActiveApSignal: kind === "wifi"
+  readonly property bool needsActiveApSignal: opened && kind === "wifi"
     && !(connectedWifiNetwork && connectedWifiNetwork.signalStrength > 0)
   // Bumped whenever the cached reading stops describing the current link, so
   // an nmcli read still in flight from before cannot write a stale strength.
@@ -504,8 +510,8 @@ Panel {
     ? kind + ":" + wifiDevice.name
     : (kind === "ethernet" && wiredDevice ? kind + ":" + wiredDevice.name : "")
 
-  onConnectionKeyChanged: Qt.callLater(checkConnectivity)
-  onConnectivityChecksEnabledChanged: Qt.callLater(checkConnectivity)
+  onConnectionKeyChanged: if (opened) Qt.callLater(refresh)
+  onConnectivityChecksEnabledChanged: if (opened) Qt.callLater(checkConnectivity)
   onHasCaptivePortalChanged: {
     if (hasCaptivePortal && opened && passwordSsid === "") {
       focusSection = "portal"
@@ -540,7 +546,7 @@ Panel {
     id: connectivityPoll
     interval: 10000
     repeat: true
-    running: root.restricted && root.connectivityChecksEnabled
+    running: root.opened && root.restricted && root.connectivityChecksEnabled
     onTriggered: root.checkConnectivity()
   }
 
@@ -561,6 +567,7 @@ Panel {
   }
 
   function refresh(scanWifi) {
+    if (!opened) return
     checkConnectivity()
     if (scanWifi === undefined) scanWifi = false
     if (!detailsProc.running) detailsProc.running = true
@@ -897,8 +904,6 @@ Panel {
 
 
 
-  Component.onCompleted: refresh()
-
   // Pulls everything we want about the active route's interface in one shot.
   Process {
     id: detailsProc
@@ -906,6 +911,23 @@ Panel {
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: root.updateDetails(text)
+    }
+  }
+
+  // Read byte counters without running the verbose helper's reachability probes.
+  Process {
+    id: trafficProc
+    command: ["sh", "-c", "case \"$1\" in *[!a-zA-Z0-9_.-]*|'') exit 1;; esac; for key in rx_bytes tx_bytes; do read -r value < /sys/class/net/\"$1\"/statistics/$key || exit 1; printf '%s\\t%s\\n' \"$key\" \"$value\"; done", "corner-network-traffic", String(root.info.iface || "")]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        if (!root.opened) return
+        var sample = Model.parseKeyValue(text)
+        if (sample.rx_bytes === undefined || sample.tx_bytes === undefined) return
+        var next = Object.assign({}, root.info, sample)
+        root.info = next
+        root.updateThroughput(next)
+      }
     }
   }
 
@@ -968,7 +990,7 @@ Panel {
   // and band availability only moves when a scan turns up a new BSSID.
   Timer {
     id: bandPoll
-    interval: 4000
+    interval: 15000
     repeat: true
     running: root.opened
     onTriggered: {
@@ -1001,11 +1023,18 @@ Panel {
     }
   }
 
-  // Poll details while the panel is open so the IP/route header catches up
-  // as soon as NetworkManager finishes activating a connection.
+  // Refresh traffic without the verbose helper's network probes.
   Timer {
-    id: detailsPoll
-    interval: 1500
+    id: trafficPoll
+    interval: 3000
+    repeat: true
+    running: root.opened
+    onTriggered: if (root.info.iface && !trafficProc.running) trafficProc.running = true
+  }
+
+  // Keep latency information useful without coupling it to traffic sampling.
+  Timer {
+    interval: 30000
     repeat: true
     running: root.opened
     onTriggered: if (!detailsProc.running) detailsProc.running = true
