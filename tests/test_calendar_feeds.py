@@ -17,6 +17,15 @@ spec.loader.exec_module(feed)
 
 
 class CalendarFeedTest(unittest.TestCase):
+    def test_mixed_source_status_does_not_replace_cache_or_leak_errors(self):
+        sources = [{'id': 'ics:good', 'url': 'https://example.invalid/a'}, {'id': 'ics:bad', 'url': 'https://example.invalid/b'}]
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(feed, 'STATE_DIR', tmp), mock.patch.object(feed, 'LOCAL_EVENTS_PATH', tmp + '/none'), mock.patch.object(feed, 'ensure_config_exists'), mock.patch.object(feed, 'load_translation_cache'), mock.patch.object(feed, 'migrate_secrets_to_keyring'), mock.patch.object(feed, 'load_calendars', return_value=sources), mock.patch.object(feed, 'fetch_calendar_item', side_effect=lambda c, *_: {'status': 'ok', 'events': []} if c['id'] == 'ics:good' else {'status': 'error: private-detail', 'events': []}), mock.patch.object(feed, 'write_secure_json') as writer:
+            result = feed.sync_all_events()
+        self.assertEqual(result['status'], 'error')
+        self.assertEqual(result['sourceStatuses'], [{'id': 'ics:good', 'status': 'ok'}, {'id': 'ics:bad', 'status': 'error'}])
+        self.assertNotIn('private-detail', json.dumps(result))
+        writer.assert_not_called()
+
     def test_recurring_modifications_cancellations_exdates_and_rdates(self):
         data = '''BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:series\nDTSTART:20261101T090000\nDTEND:20261101T100000\nRRULE:FREQ=DAILY;COUNT=5\nEXDATE:20261103T090000\nRDATE;VALUE=PERIOD:20261107T090000/20261107T113000\nSUMMARY:Original\nEND:VEVENT\nBEGIN:VEVENT\nUID:series\nRECURRENCE-ID:20261102T090000\nDTSTART:20261102T120000\nDTEND:20261102T130000\nSEQUENCE:2\nSUMMARY:Moved\nEND:VEVENT\nBEGIN:VEVENT\nUID:series\nRECURRENCE-ID:20261104T090000\nSTATUS:CANCELLED\nSEQUENCE:2\nEND:VEVENT\nEND:VCALENDAR\n'''
         result = feed.parse_ics(data, {'name':'Disposable'}, datetime(2026,11,1), datetime(2026,11,10))

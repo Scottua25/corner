@@ -2,6 +2,12 @@
 function oneOf(value, choices, fallback) { return choices.indexOf(value) >= 0 ? value : fallback }
 function object(value) { return value && typeof value === "object" && !Array.isArray(value) ? value : {} }
 function string(value, fallback, limit) { return typeof value === "string" && value.length <= limit ? value : fallback }
+function validDateFormat(value) {
+  if (typeof value !== "string" || !value.trim() || value.length > 120) return false
+  var quoted = false
+  for (var i = 0; i < value.length; i++) if (value[i] === "'") { if (value[i + 1] === "'") i++; else quoted = !quoted }
+  return !quoted
+}
 // QML signals can turn JavaScript arrays into QVariantList objects. Convert
 // only the known list-valued settings before applying the usual validation.
 function inputValue(group, key, value) {
@@ -14,8 +20,8 @@ function valid(group, key, value) {
   var path = group ? group + "." + key : key
   var enums = { position: ["top-left", "top-right", "bottom-left", "bottom-right"], clockFormat: ["h:mm AP", "HH:mm"], animations: ["system", "off"], "workspace.orientation": ["horizontal", "vertical"], "workspace.sidebarPosition": ["automatic", "left", "right"], "workspace.mode": ["fixed", "dynamic"], "weather.units": ["system", "metric", "imperial"], "calendar.weekStart": ["locale", "monday", "sunday"] }
   if (enums[path]) return enums[path].indexOf(value) >= 0
-  if (["hoverEnabled", "confirmPower", "controls.showWeather", "controls.showCalendar", "calendar.enabled", "calendar.showUpcoming", "indicators.persistent", "indicators.contextual"].indexOf(path) >= 0) return typeof value === "boolean"
-  if (path === "dateFormat") return typeof value === "string" && value.trim().length > 0 && value.length <= 120
+  if (["hoverEnabled", "confirmPower", "controls.showWeather", "controls.showCalendar", "calendar.enabled", "calendar.showUpcoming", "indicators.persistent", "indicators.contextual", "indicators.caffeine", "indicators.dnd", "indicators.mute"].indexOf(path) >= 0) return typeof value === "boolean"
+  if (path === "dateFormat") return validDateFormat(value)
   if (path === "weather.location") return typeof value === "string" && value.length <= 160
   if (path === "calendar.defaultCalendarId") return typeof value === "string" && value.length <= 128
   if (path === "controls.order" || path === "controls.hidden") return Array.isArray(value) && value.every(function(x, i) { return ["wifi", "bluetooth", "caffeine", "dnd", "battery", "audio"].indexOf(x) >= 0 && value.indexOf(x) === i })
@@ -48,6 +54,9 @@ function normalize(raw) {
     weatherUnits: oneOf(weather.units, ["system", "metric", "imperial"], "system"),
     weatherRefreshMinutes: Number.isInteger(Number(weather.refreshMinutes)) && Number(weather.refreshMinutes) >= 5 && Number(weather.refreshMinutes) <= 1440 ? Number(weather.refreshMinutes) : 30,
     persistentIndicators: typeof indicators.persistent === "boolean" ? indicators.persistent : true,
+    caffeineIndicator: typeof indicators.caffeine === "boolean" ? indicators.caffeine : indicators.persistent !== false,
+    dndIndicator: typeof indicators.dnd === "boolean" ? indicators.dnd : indicators.persistent !== false,
+    muteIndicator: typeof indicators.mute === "boolean" ? indicators.mute : indicators.persistent !== false,
     contextualIndicators: typeof indicators.contextual === "boolean" ? indicators.contextual : true,
     animations: oneOf(v.animations, ["system", "off"], "system"),
     animationDuration: Number.isInteger(Number(v.animationDuration)) && Number(v.animationDuration) >= 0 && Number(v.animationDuration) <= 500 ? Number(v.animationDuration) : 220,

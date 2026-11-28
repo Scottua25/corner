@@ -8,6 +8,8 @@ QtObject {
   id: root
   property bool enabled: false
   property int syncMinutes: 15
+  property string clockFormat: "h:mm AP"
+  property string dateFormat: "ddd, MMM d"
   property date now: new Date()
   property var eventsByDate: ({})
   property var calendars: []
@@ -15,8 +17,13 @@ QtObject {
   readonly property var availableCalendars: {
     let merged = accountItems.map(function(c) { return Object.assign({}, c) })
     for (let item of calendars) { let found = merged.find(function(c) { return c.id === item.id }); if (found) found.status = item.status; else merged.push(item) }
+    for (let result of sourceStatuses) { let found = merged.find(function(c) { return c.id === result.id }); if (found) found.status = result.status }
     return merged
   }
+  property var sourceStatuses: []
+  property int accountResultSerial: 0
+  property string accountResultAction: ""
+  property bool accountResultSucceeded: false
   property string accountMessage: ""
   property string accountPayload: ""
   property string accountAction: ""
@@ -28,7 +35,7 @@ QtObject {
   property bool failed: false
   property int failureCount: 0
   readonly property bool syncing: syncProcess.running
-  readonly property string status: !enabled ? "Calendar sync disabled" : syncing ? "Checking feeds…" : failed ? "Feed retrieval failed · cached events" : lastSynced ? "Feeds retrieved " + Qt.formatDateTime(new Date(lastSynced), "MMM d, h:mm AP") : "Feeds not yet retrieved"
+  readonly property string status: !enabled ? "Calendar sync disabled" : syncing ? "Checking feeds…" : failed ? "Feed retrieval failed · cached events" : lastSynced ? "Feeds retrieved " + Qt.formatDate(new Date(lastSynced), dateFormat) + " " + Qt.formatTime(new Date(lastSynced), clockFormat) : "Feeds not yet retrieved"
   readonly property var upcoming: findUpcoming()
   readonly property string cachePath: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/omarchy-corner/calendar/calendar-events.json"
   readonly property string scriptPath: decodeURIComponent(String(Qt.resolvedUrl("../calendar_backend/fetch-events.py")).replace(/^file:\/\//, ""))
@@ -112,6 +119,7 @@ QtObject {
       let reply = null
       try { reply = JSON.parse(root.accountOutput) } catch(e) {}
       let ok = code === 0 && reply && reply.status === "success"
+      root.accountResultAction = root.accountAction; root.accountResultSucceeded = !!ok; root.accountResultSerial++
       if (!ok) root.accountMessage = "Operation failed. Check the account, network and credential store."
       else if (root.accountAction === "open") { root.accountMessage = ""; if (root.enabled) root.scheduleFromCache(); return }
       else {
@@ -128,8 +136,9 @@ QtObject {
     onRunningChanged: { if (running) syncDeadline.restart(); else syncDeadline.stop() }
     stdout: StdioCollector { onStreamFinished: root.processOutput = text }
     onExited: function(exitCode) {
-      let ok = false
-      try { ok = exitCode === 0 && JSON.parse(root.processOutput).status === "success" } catch(e) {}
+      let ok = false, reply = null
+      try { reply = JSON.parse(root.processOutput); ok = exitCode === 0 && reply.status === "success" } catch(e) {}
+      root.sourceStatuses = reply && Array.isArray(reply.sourceStatuses) ? reply.sourceStatuses.filter(function(s) { return s && typeof s.id === "string" && (s.status === "ok" || s.status === "error") }) : []
       root.failed = !ok
       if (ok) { root.failureCount = 0; root.cache.reload(); root.schedule(root.syncMinutes * 60000) }
       else { root.failureCount = Math.min(root.failureCount + 1, 5); root.schedule(Math.min(root.syncMinutes * 60000, 60000 * Math.pow(2, root.failureCount))) }

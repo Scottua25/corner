@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import qs.Commons as Commons
+import "Settings.js" as Settings
 
 Item {
   id: root
@@ -18,11 +19,18 @@ Item {
   property bool calendarBusy: false
   property string calendarMessage: ""
   property bool calendarSyncFailed: false
+  property bool calendarStatusKnown: false
+  property bool calendarSyncing: false
+  property int calendarResultSerial: 0
+  property string calendarResultAction: ""
+  property bool calendarResultSucceeded: false
+  readonly property bool accountOperationBusy: calendarBusy || calendarSyncing
   property string accountProvider: "ics"
   property string subscriptionDestination: "google"
   property string destinationTarget: ""
   property string reauthAccount: ""
   property string pendingRemoval: ""
+  property bool accountListPending: false
   property string category: "Appearance"
   property bool resetting: false
   readonly property real preferredContentHeight: tabs.implicitHeight + 8 + contents.implicitHeight
@@ -32,7 +40,16 @@ Item {
   signal reloadRequested()
   signal recoverRequested()
   signal accountRequest(string action, var data)
-  onCategoryChanged: if (category === "Calendar") accountRequest("list", {})
+  function loadAccounts() { if (accountListPending && category === "Accounts" && !accountOperationBusy) { accountListPending = false; accountRequest("list", {}) } }
+  onCategoryChanged: if (category === "Accounts") { accountListPending = true; loadAccounts() }
+  onAccountOperationBusyChanged: loadAccounts()
+  onCalendarResultSerialChanged: {
+    if (!calendarResultSucceeded) return
+    if (["add_local", "add_ics", "add_caldav", "reauth_caldav"].indexOf(calendarResultAction) >= 0) {
+      accountName.text = ""; accountUrl.text = ""; accountUser.text = ""; accountPassword.text = ""; addManagementUrl.text = ""; reauthAccount = ""
+    }
+    if (calendarResultAction === "destination") destinationTarget = ""
+  }
   readonly property color ink: Commons.Color.foreground
   readonly property color accent: Commons.Color.accent
   readonly property var controlIds: ["wifi", "bluetooth", "caffeine", "dnd", "battery", "audio"]
@@ -50,11 +67,16 @@ Item {
     else if (i < 0) a.push(item.id); else a.splice(i, 1)
     change("calendar", "hiddenCalendars", a)
   }
+  function renameCalendar(item, name) {
+    let hidden = (preferences.calendarHidden || []).slice(), legacy = hidden.indexOf(item.name)
+    if (legacy >= 0) { hidden.splice(legacy, 1); for (let c of calendarSources) if (c.name === item.name && hidden.indexOf(c.id) < 0) hidden.push(c.id); change("calendar", "hiddenCalendars", hidden) }
+    accountRequest("rename", {id:item.id, name:name})
+  }
   function connectionLabel(id) {
     if (!preferences.calendarEnabled) return "Sync disabled"
-    if (calendarSyncFailed) return "Sync needs attention"
+    if (calendarSyncFailed && !calendarStatusKnown) return "Status unavailable"
     let source = calendarSources.find(function(c) { return c.id === id })
-    return source && source.status === "ok" ? "Connected" : "Not synced"
+    return source && source.status === "error" ? "Feed failed" : source && source.status === "ok" ? "Feed retrieved" : "Not synced"
   }
 
   component Label: Text { textFormat: Text.PlainText; color: root.ink; font.pixelSize: 12; elide: Text.ElideRight }
@@ -62,12 +84,15 @@ Item {
   component Press: Rectangle {
     id: press
     property string label: ""
+    property string accessibleLabel: label
     signal clicked()
     implicitWidth: labelText.implicitWidth + 20; implicitHeight: 30; radius: 7
     color: Qt.alpha(root.ink, !enabled ? 0.035 : mouse.pressed ? 0.23 : mouse.containsMouse ? 0.16 : 0.08); opacity: enabled ? 1 : 0.45
     Label { id: labelText; anchors.centerIn: parent; text: press.label }
     MouseArea { id: mouse; anchors.fill: parent; hoverEnabled: true; onClicked: press.clicked() }
-    Accessible.role: Accessible.Button; Accessible.name: label
+    activeFocusOnTab: enabled; Keys.onPressed: function(event) { if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) { press.clicked(); event.accepted = true } }
+    border.width: activeFocus ? 1 : 0; border.color: root.accent
+    Accessible.role: Accessible.Button; Accessible.name: accessibleLabel
   }
   component Toggle: Row {
     id: toggle
@@ -75,21 +100,22 @@ Item {
     signal changed(bool value)
     width: parent.width; height: 34; spacing: 6
     Label { width: parent.width - 64; anchors.verticalCenter: parent.verticalCenter; text: toggle.label }
-    Press { width: 58; label: toggle.checked ? "On" : "Off"; onClicked: toggle.changed(!toggle.checked) }
+    Press { width: 58; label: toggle.checked ? "On" : "Off"; accessibleLabel: toggle.label + (toggle.checked ? ", on" : ", off"); onClicked: toggle.changed(!toggle.checked) }
   }
   component Choice: Row {
     id: choice
     property string label: ""; property var values: []; property var labels: []; property var current
     signal changed(var value)
-    width: parent.width; height: 34; spacing: 6
-    Label { width: Math.max(80, parent.width - 192); anchors.verticalCenter: parent.verticalCenter; text: choice.label }
-    Press { width: 28; label: "‹"; onClicked: { let i = choice.values.indexOf(choice.current); choice.changed(choice.values[(i < 0 ? 0 : i + choice.values.length - 1) % choice.values.length]) } }
-    Label { width: 90; height: 30; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; text: { let i = choice.values.indexOf(choice.current); return i >= 0 ? choice.labels[i] : "Custom" } }
-    Press { width: 28; label: "›"; onClicked: { let i = choice.values.indexOf(choice.current); choice.changed(choice.values[(i + 1) % choice.values.length]) } }
+    width: parent.width; height: 34; spacing: 6; clip: true
+    readonly property real valueWidth: Math.max(36, Math.min(90, width * 0.3))
+    Label { width: Math.max(0, parent.width - choice.valueWidth - 74); anchors.verticalCenter: parent.verticalCenter; text: choice.label }
+    Press { width: 28; label: "‹"; accessibleLabel: "Previous " + choice.label; onClicked: { let i = choice.values.indexOf(choice.current); choice.changed(choice.values[(i < 0 ? 0 : i + choice.values.length - 1) % choice.values.length]) } }
+    Label { width: choice.valueWidth; height: 30; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; text: { let i = choice.values.indexOf(choice.current); return i >= 0 ? choice.labels[i] : "Custom" } }
+    Press { width: 28; label: "›"; accessibleLabel: "Next " + choice.label; onClicked: { let i = choice.values.indexOf(choice.current); choice.changed(choice.values[(i + 1) % choice.values.length]) } }
   }
   component Input: Column {
     id: input
-    property string label: ""; property string value: ""; property int limit: 120; property bool numeric: false; property bool secret: false; property bool requiredValue: false
+    property string label: ""; property string value: ""; property int limit: 120; property bool numeric: false; property bool secret: false; property bool requiredValue: false; property bool dateFormat: false
     property int minimum: 0; property int maximum: 2147483647; property string error: ""
     property alias text: field.text
     signal submitted(string value)
@@ -97,7 +123,7 @@ Item {
     Label { width: parent.width; text: input.label }
     Rectangle {
       width: parent.width; height: 32; radius: 6; color: Qt.alpha(root.ink, 0.08); border.width: field.activeFocus ? 1 : 0; border.color: root.accent
-      TextInput { id: field; anchors.fill: parent; anchors.margins: 7; color: root.ink; font.pixelSize: 12; text: input.value; selectByMouse: true; maximumLength: input.limit; echoMode: input.secret ? TextInput.Password : TextInput.Normal; inputMethodHints: input.numeric ? Qt.ImhDigitsOnly : input.secret ? Qt.ImhSensitiveData | Qt.ImhNoPredictiveText : Qt.ImhNone; clip: true; Accessible.name: input.label; onEditingFinished: { if (text === input.value) return; if ((input.requiredValue && !text.trim()) || (input.numeric && (!/^\d+$/.test(text.trim()) || Number(text) < input.minimum || Number(text) > input.maximum))) { input.error = input.numeric ? "Enter a whole number from " + input.minimum + " to " + input.maximum : "A value is required"; text = input.value; return } input.error = ""; input.submitted(text) } }
+      TextInput { id: field; anchors.fill: parent; anchors.margins: 7; color: root.ink; font.pixelSize: 12; text: input.value; selectByMouse: true; maximumLength: input.limit; echoMode: input.secret ? TextInput.Password : TextInput.Normal; inputMethodHints: input.numeric ? Qt.ImhDigitsOnly : input.secret ? Qt.ImhSensitiveData | Qt.ImhNoPredictiveText : Qt.ImhNone; clip: true; Accessible.name: input.label; onEditingFinished: { if (text === input.value) return; if ((input.dateFormat && !Settings.validDateFormat(text)) || (input.requiredValue && !text.trim()) || (input.numeric && (!/^\d+$/.test(text.trim()) || Number(text) < input.minimum || Number(text) > input.maximum))) { input.error = input.numeric ? "Enter a whole number from " + input.minimum + " to " + input.maximum : input.dateFormat ? "Enter a date format with balanced quotes" : "A value is required"; text = input.value; return } input.error = ""; input.submitted(text) } }
     }
     Note { visible: input.error !== ""; text: input.error; color: Commons.Color.urgent }
     onValueChanged: if (!field.activeFocus) field.text = value
@@ -107,7 +133,7 @@ Item {
     anchors.fill: parent; spacing: 8
     Flow {
       id: tabs; width: parent.width; spacing: 5
-      Repeater { model: ["Appearance", "Workspaces", "Controls", "Weather", "Calendar", "Behavior", "About"]
+      Repeater { model: ["Appearance", "Workspaces", "Controls", "Weather", "Calendar", "Accounts", "Behavior", "About"]
         Press { required property string modelData; label: modelData; color: root.category === modelData ? Qt.alpha(root.accent, 0.3) : Qt.alpha(root.ink, 0.08); onClicked: { root.category = modelData; settingsScroll.contentY = 0 } }
       }
     }
@@ -137,14 +163,15 @@ Item {
                 }
                 Label { anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom; anchors.bottomMargin: 6; text: modelData.replace("-", " "); font.pixelSize: 10 }
                 MouseArea { anchors.fill: parent; onClicked: root.change("", "position", modelData) }
+                activeFocusOnTab: true; Keys.onPressed: function(event) { if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) { root.change("", "position", modelData); event.accepted = true } }
                 Accessible.role: Accessible.Button; Accessible.name: modelData + (root.preferences.position === modelData ? ", selected" : "")
               }
             }
           }
           Choice { label: "Clock"; values: ["h:mm AP", "HH:mm"]; labels: ["12-hour", "24-hour"]; current: root.preferences.clockFormat; onChanged: value => root.change("", "clockFormat", value) }
           Choice { label: "Date preset"; values: ["ddd, MMM d", "dddd, MMMM d", "yyyy-MM-dd", "M/d/yyyy"]; labels: ["Short", "Long", "ISO", "Numeric"]; current: root.preferences.dateFormat; onChanged: value => root.change("", "dateFormat", value) }
-          Input { id: dateFormatInput; label: "Custom Qt date format"; requiredValue: true; value: root.preferences.dateFormat; onSubmitted: value => root.change("", "dateFormat", value) }
-          Note { text: "Preview: " + Qt.formatTime(root.previewTime, root.preferences.clockFormat) + "  ·  " + (dateFormatInput.text.trim() ? Qt.formatDate(root.previewTime, dateFormatInput.text) : "Enter a date format") }
+          Input { id: dateFormatInput; label: "Custom Qt date format"; dateFormat: true; value: root.preferences.dateFormat; onSubmitted: value => root.change("", "dateFormat", value) }
+          Note { text: "Preview: " + Qt.formatTime(root.previewTime, root.preferences.clockFormat) + "  ·  " + (Settings.validDateFormat(dateFormatInput.text) ? Qt.formatDate(root.previewTime, dateFormatInput.text) : "Enter a valid date format") }
         }
         Column {
           width: parent.width; spacing: 8; visible: root.category === "Workspaces"
@@ -160,14 +187,16 @@ Item {
           Repeater { model: root.orderedIds
             Row { required property string modelData; width: parent.width; spacing: 6
               Label { width: Math.max(80, parent.width - 136); anchors.verticalCenter: parent.verticalCenter; text: root.controlLabel(modelData) }
-              Press { width: 58; label: root.preferences.hiddenControls.indexOf(modelData) < 0 ? "On" : "Off"; onClicked: root.toggleControl(modelData) }
-              Press { width: 28; label: "↑"; onClicked: root.moveControl(modelData, -1) }
-              Press { width: 28; label: "↓"; onClicked: root.moveControl(modelData, 1) }
+              Press { width: 58; label: root.preferences.hiddenControls.indexOf(modelData) < 0 ? "On" : "Off"; accessibleLabel: root.controlLabel(modelData) + ", " + label; onClicked: root.toggleControl(modelData) }
+              Press { width: 28; label: "↑"; accessibleLabel: "Move " + root.controlLabel(modelData) + " up"; onClicked: root.moveControl(modelData, -1) }
+              Press { width: 28; label: "↓"; accessibleLabel: "Move " + root.controlLabel(modelData) + " down"; onClicked: root.moveControl(modelData, 1) }
             }
           }
           Toggle { label: "Weather card"; checked: root.preferences.showWeather; onChanged: value => root.change("controls", "showWeather", value) }
           Toggle { label: "Calendar card"; checked: root.preferences.showCalendar; onChanged: value => root.change("controls", "showCalendar", value) }
-          Toggle { label: "Active state indicators"; checked: root.preferences.persistentIndicators; onChanged: value => root.change("indicators", "persistent", value) }
+          Toggle { label: "Caffeine indicator"; checked: root.preferences.caffeineIndicator; onChanged: value => root.change("indicators", "caffeine", value) }
+          Toggle { label: "Do Not Disturb indicator"; checked: root.preferences.dndIndicator; onChanged: value => root.change("indicators", "dnd", value) }
+          Toggle { label: "Mute indicator"; checked: root.preferences.muteIndicator; onChanged: value => root.change("indicators", "mute", value) }
           Toggle { label: "Battery indicators"; checked: root.preferences.contextualIndicators; onChanged: value => root.change("indicators", "contextual", value) }
         }
         Column {
@@ -176,7 +205,7 @@ Item {
           Choice { label: "Units"; values: ["system", "metric", "imperial"]; labels: ["System", "Metric", "Imperial"]; current: root.preferences.weatherUnits; onChanged: value => root.change("weather", "units", value) }
           Choice { label: "Refresh interval"; values: [5,10,15,30,60,120]; labels: ["5 min","10 min","15 min","30 min","60 min","120 min"]; current: root.preferences.weatherRefreshMinutes; onChanged: value => root.change("weather", "refreshMinutes", value) }
           Input { label: "Custom interval (5–1440 minutes)"; numeric: true; minimum: 5; maximum: 1440; value: String(root.preferences.weatherRefreshMinutes); onSubmitted: value => root.change("weather", "refreshMinutes", Number(value)) }
-          Note { text: "Provider: Island's wttr.in and Open-Meteo integration. Provider selection is not implemented." }
+          Note { text: root.preferences.weatherLocation ? "Manual location" : "Automatic location detection" }
         }
         Column {
           width: parent.width; spacing: 8; visible: root.category === "Calendar"
@@ -190,11 +219,15 @@ Item {
           Repeater { model: root.calendarSources
             Toggle { required property var modelData; label: modelData.name + " · " + String(modelData.provider || "calendar") + " " + String(modelData.id).slice(-4); checked: root.preferences.calendarHidden.indexOf(modelData.id) < 0 && root.preferences.calendarHidden.indexOf(modelData.name) < 0; onChanged: root.toggleCalendar(modelData) }
           }
-          Note { text: "Visibility affects the agenda, event markers and card." }
+          Note { text: "Visibility affects the agenda, event markers and card; hidden subscriptions still synchronize." }
+        }
+        Column {
+          width: parent.width; spacing: 8; visible: root.category === "Accounts"
           Label { text: "Accounts"; font.bold: true }
           Note { visible: root.calendarMessage !== ""; text: root.calendarMessage }
           Choice { label: "Add calendar"; values: ["ics", "icloud", "caldav", "local"]; labels: ["iCal feed", "iCloud", "CalDAV", "Local"]; current: root.accountProvider; onChanged: value => { root.accountProvider = value; root.reauthAccount = "" } }
-          Note { visible: root.accountProvider !== "local"; text: "Remote account connections are experimental and have not yet been tested against a live provider." }
+          Note { visible: root.accountProvider === "icloud" || root.accountProvider === "caldav"; text: "iCloud and CalDAV connections are experimental." }
+          Note { visible: root.accountProvider === "ics"; text: "Read-only iCalendar subscriptions, including Google Calendar, are supported." }
           Note { visible: root.accountProvider === "ics"; text: "Read-only subscription. In Google Calendar open Settings → your calendar → Integrate calendar, then copy its Secret address in iCal format. Keep the address private; Google controls when the feed updates." }
           Note { visible: !!root.reauthAccount; text: "Enter updated credentials for the selected CalDAV account." }
           Input { id: accountName; visible: root.accountProvider === "ics" || root.accountProvider === "local"; label: "Calendar name"; value: ""; limit: 100 }
@@ -204,34 +237,41 @@ Item {
           Input { id: accountUser; visible: root.accountProvider === "icloud" || root.accountProvider === "caldav"; label: "Account username"; value: ""; limit: 256; secret: true }
           Input { id: accountPassword; visible: root.accountProvider === "icloud" || root.accountProvider === "caldav"; label: "App-specific password"; value: ""; limit: 1024; secret: true }
           Press {
-            label: root.calendarBusy ? "Working…" : root.reauthAccount ? "Reauthenticate" : "Add calendar"
-            enabled: !root.calendarBusy
+            label: root.accountOperationBusy ? "Working…" : root.reauthAccount ? "Reauthenticate" : "Add calendar"
+            enabled: !root.accountOperationBusy
             onClicked: {
               let data = {name: accountName.text, url: accountUrl.text, username: accountUser.text, password: accountPassword.text, provider: root.accountProvider, accountId: root.reauthAccount, webDestination: root.subscriptionDestination, managementUrl: addManagementUrl.text}
               let action = root.reauthAccount ? "reauth_caldav" : root.accountProvider === "local" ? "add_local" : root.accountProvider === "ics" ? "add_ics" : "add_caldav"
               root.accountRequest(action, data)
-              root.reauthAccount = ""
-              accountUrl.text = ""; accountUser.text = ""; accountPassword.text = ""; addManagementUrl.text = ""
             }
           }
           Press { visible: !!root.reauthAccount; label: "Cancel reauthentication"; onClicked: root.reauthAccount = "" }
           Note { visible: root.calendarAccounts.length === 0; text: "No connected calendar accounts." }
           Repeater { model: root.calendarAccounts
             Column {
+              id: accountRow
               required property var modelData
               width: parent.width; spacing: 4
               Label { width: parent.width; text: modelData.name + " · " + modelData.provider + (modelData.provider === "ics" ? " · read-only" : "") + " · " + root.connectionLabel(modelData.id) }
               Row { spacing: 5
-                Press { label: root.pendingRemoval === modelData.accountId ? "Confirm removal" : "Remove account"; enabled: !root.calendarBusy; onClicked: { if (root.pendingRemoval === modelData.accountId) { root.accountRequest("remove", {accountId: modelData.accountId}); root.pendingRemoval = "" } else root.pendingRemoval = modelData.accountId } }
-                Press { visible: modelData.writable; label: root.preferences.calendarDefaultId === modelData.id ? "Default" : "Set default"; onClicked: root.change("calendar", "defaultCalendarId", modelData.id) }
+                Press { label: root.pendingRemoval === modelData.accountId ? "Confirm removal" : "Remove account"; enabled: !root.accountOperationBusy; onClicked: { if (root.pendingRemoval === modelData.accountId) { root.accountRequest("remove", {accountId: modelData.accountId}); root.pendingRemoval = "" } else root.pendingRemoval = modelData.accountId } }
                 Rectangle { width: 12; height: 12; radius: 6; color: modelData.color; anchors.verticalCenter: parent.verticalCenter }
-                Press { label: "Color"; enabled: !root.calendarBusy; onClicked: { let colors = ["#4A90E2", "#a6e3a1", "#f5c211", "#e01b24", "#6d4aff"]; let i = colors.indexOf(modelData.color); root.accountRequest("color", {id: modelData.id, color: colors[(i + 1) % colors.length]}) } }
               }
-              Choice { label: "Web destination"; values: ["none", "google", "browser"]; labels: ["None", "Google", "Custom URL"]; current: modelData.webDestination || "none"; onChanged: value => { if (value === "browser") root.destinationTarget = modelData.id; else root.accountRequest("destination", {id:modelData.id, destination:value}) } }
+              Input { visible: modelData.provider === "ics"; enabled: !root.accountOperationBusy; label: "Subscription name"; limit: 100; requiredValue: true; value: modelData.name; onSubmitted: value => root.renameCalendar(accountRow.modelData, value) }
+              Flow { width: parent.width; spacing: 6
+                Repeater { model: ["#4A90E2", "#a6e3a1", "#f5c211", "#e01b24", "#6d4aff", "#f38ba8", "#94e2d5", "#fab387"]
+                  Rectangle { id: colorOption; required property string modelData; width: 24; height: 24; radius: 12; color: modelData; border.width: accountRow.modelData.color.toLowerCase() === modelData.toLowerCase() ? 2 : 0; border.color: root.ink; opacity: root.accountOperationBusy ? 0.45 : 1
+                    MouseArea { anchors.fill: parent; enabled: !root.accountOperationBusy; onClicked: root.accountRequest("color", {id:accountRow.modelData.id, color:colorOption.modelData}) }
+                    activeFocusOnTab: !root.accountOperationBusy; Keys.onPressed: function(event) { if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) { root.accountRequest("color", {id:accountRow.modelData.id, color:colorOption.modelData}); event.accepted = true } }
+                    Accessible.role: Accessible.Button; Accessible.name: "Set calendar color " + modelData
+                  }
+                }
+              }
+              Choice { enabled: !root.accountOperationBusy; label: "Web destination"; values: ["none", "google", "browser"]; labels: ["None", "Google", "Custom URL"]; current: modelData.webDestination || "none"; onChanged: value => { if (value === "browser") root.destinationTarget = modelData.id; else root.accountRequest("destination", {id:modelData.id, destination:value}) } }
               Input { id: savedManagementUrl; visible: root.destinationTarget === modelData.id; label: "Calendar web app URL (HTTPS)"; value: ""; limit: 4096; secret: true }
-              Press { visible: root.destinationTarget === modelData.id; label: "Save web destination"; enabled: !root.calendarBusy; onClicked: { root.accountRequest("destination", {id:modelData.id, destination:"browser", managementUrl:savedManagementUrl.text}); savedManagementUrl.text = ""; root.destinationTarget = "" } }
-              Press { visible: modelData.webDestination && modelData.webDestination !== "none"; label: "Open calendar web app"; enabled: !root.calendarBusy; onClicked: root.accountRequest("open", {id:modelData.id}) }
-              Press { visible: modelData.provider === "caldav"; label: "Reauthenticate"; enabled: !root.calendarBusy; onClicked: { root.accountProvider = "caldav"; root.reauthAccount = modelData.accountId; settingsScroll.contentY = 0 } }
+              Press { visible: root.destinationTarget === modelData.id; label: "Save web destination"; enabled: !root.accountOperationBusy; onClicked: root.accountRequest("destination", {id:modelData.id, destination:"browser", managementUrl:savedManagementUrl.text}) }
+              Press { visible: modelData.webDestination && modelData.webDestination !== "none"; label: "Open calendar web app"; enabled: !root.accountOperationBusy; onClicked: root.accountRequest("open", {id:modelData.id}) }
+              Press { visible: modelData.provider === "caldav"; label: "Reauthenticate"; enabled: !root.accountOperationBusy; onClicked: { root.accountProvider = "caldav"; root.reauthAccount = modelData.accountId; settingsScroll.contentY = 0 } }
             }
           }
           Note { text: "Feed retrieval does not confirm that recent changes are present. Removal affects all calendars in an account. Private URLs require the system credential store." }
@@ -243,7 +283,7 @@ Item {
           Input { label: "Animation duration (0–500 ms)"; numeric: true; maximum: 500; value: String(root.preferences.animationDuration); onSubmitted: value => root.change("", "animationDuration", Number(value)) }
           Input { label: "Hover-exit delay (0–2000 ms)"; numeric: true; maximum: 2000; value: String(root.preferences.hoverExitDelay); onSubmitted: value => root.change("", "hoverExitDelay", Number(value)) }
           Toggle { label: "Confirm logout / restart / shutdown"; checked: root.preferences.confirmPower; onChanged: value => root.change("", "confirmPower", value) }
-          Note { text: "Surface morphs respect the system animation setting. Small control animations and panel dismissal are not configurable yet." }
+          Note { text: "Surface morphs respect the system animation setting." }
         }
         Column {
           width: parent.width; spacing: 8; visible: root.category === "About"

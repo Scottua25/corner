@@ -13,7 +13,8 @@ Panel {
   readonly property real preferredContentHeight: keyCatcher.implicitHeight
   property bool viewActive: false
   property string cornerLocation: ""
-  readonly property string cacheKey: cornerLocation || JSON.stringify({name: String(savedLocation.name || ""), latitude: savedLocation.latitude, longitude: savedLocation.longitude})
+  property string cornerClockFormat: "h:mm AP"
+  readonly property string cacheKey: cornerLocation
   property string cornerProvider: "default"
   readonly property string cacheProvider: "wttr.in+open-meteo|" + cornerProvider
   property double updatedAt: 0
@@ -22,7 +23,7 @@ Panel {
   property double nowMs: Date.now()
   readonly property bool fetching: forecastProc.running || dailyForecastProc.running || locationProc.running
   readonly property bool stale: updatedAt > 0 && (lastFailure || nowMs - updatedAt >= refreshMinutes * 60000)
-  readonly property string updatedLabel: updatedAt ? (stale ? "Stale · " : "Updated ") + Qt.formatTime(new Date(updatedAt), "h:mm AP") : "Not updated"
+  readonly property string updatedLabel: updatedAt ? (stale ? "Stale · " : "Updated ") + Qt.formatTime(new Date(updatedAt), cornerClockFormat) : "Not updated"
   Timer { interval: 60000; repeat: true; running: true; onTriggered: root.nowMs = Date.now() }
   Process { id: cacheDirectory; command: ["mkdir", "-p", root.cacheDir]; running: true; onExited: cacheFile.reload() }
   readonly property string cacheDir: (Quickshell.env("XDG_CACHE_HOME") || Quickshell.env("HOME") + "/.cache") + "/omarchy-corner"
@@ -53,8 +54,8 @@ Panel {
   onCacheKeyChanged: { invalidateCache(); startupRefresh.restart() }
   onCacheProviderChanged: { invalidateCache(); startupRefresh.restart() }
   onRefreshMinutesChanged: startupRefresh.restart()
-  property var savedLocation: ({ name: "", latitude: null, longitude: null })
-  function applyLocation() { configuredLocationState = cornerLocation ? {name: cornerLocation, latitude: null, longitude: null} : savedLocation }
+  signal cornerLocationRequested(string value)
+  function applyLocation() { configuredLocationState = {name: cornerLocation, latitude: null, longitude: null} }
   onCornerLocationChanged: applyLocation()
   signal backRequested()
   onViewActiveChanged: { if (viewActive) controller.show(); else close() }
@@ -75,14 +76,12 @@ Panel {
     openedFromHotkey = false
     setCenterHoverRevealSuppressed(false)
     root.controller.show()
-    locationFile.reload()
     root.refresh()
   }
 
   function openFromHotkey() {
     openedFromHotkey = true
     root.controller.show()
-    locationFile.reload()
     root.refresh()
     // Set after showing, not before: showing hands the popout coordinator
     // over, which closes whichever panel was open, and that close clears the
@@ -150,25 +149,6 @@ Panel {
     forecastProc.running = false
     dailyForecastProc.running = false
     startupRefresh.restart()
-  }
-
-  property FileView locationFile: FileView {
-    path: Quickshell.env("HOME") + "/.local/state/omarchy/settings/weather.json"
-    watchChanges: true
-    printErrors: false
-    onFileChanged: reload()
-    onLoaded: { root.savedLocation = Model.parseLocationFile(text()); root.applyLocation() }
-    onLoadFailed: { root.savedLocation = Model.parseLocationFile(""); root.applyLocation() }
-  }
-
-  // The first read can race shell startup (observed sporadically), leaving a
-  // stored location unhonored until the next file write. One delayed reload
-  // self-corrects; if the first read was fine it's a no-op, since identical
-  // state doesn't change locationQuery and so triggers no refetch.
-  Timer {
-    interval: 1500
-    running: true
-    onTriggered: locationFile.reload()
   }
 
   property int forecastRetries: 0
@@ -335,13 +315,11 @@ Panel {
   }
 
   function persistLocation(name, latitude, longitude) {
-    if (name && latitude !== null && longitude !== null)
-      locationSaveProc.command = ["omarchy-weather-location", "--set", name, latitude + "," + longitude]
-    else if (name)
-      locationSaveProc.command = ["omarchy-weather-location", "--set", name]
-    else
-      locationSaveProc.command = ["omarchy-weather-location", "--clear"]
-    locationSaveProc.running = true
+    cornerLocationRequested(name)
+    Qt.callLater(function() {
+      if (root.cornerLocation !== name) { root.applyLocation(); root.cancelEditingLocation(); return }
+      if (root.savingLocation && !root.savingLocationQueryStarted) { root.savingLocationQueryStarted = true; root.refresh() }
+    })
   }
 
   // Debounced geocoding. Only one curl runs at a time; if the query moved on
@@ -523,25 +501,6 @@ Panel {
     id: geocodeDebounce
     interval: 300
     onTriggered: root.requestGeocode()
-  }
-
-  Process {
-    id: locationSaveProc
-    onExited: function(exitCode) {
-      if (exitCode !== 0 || !root.savingLocation) return
-
-      // FileView handles changed locations. Explicitly refresh here too so
-      // saving the already-active location cannot strand the spinner.
-      locationFile.reload()
-      if (!root.savingLocationQueryStarted) {
-        root.savingLocationQueryStarted = true
-        root.forecastRetries = 0
-        root.dailyForecastRetries = 0
-        forecastProc.running = false
-        dailyForecastProc.running = false
-        Qt.callLater(root.refresh)
-      }
-    }
   }
 
   // Omarchy's own lookup: city and coordinates from Cloudflare's view of

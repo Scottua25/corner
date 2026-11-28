@@ -3835,6 +3835,7 @@ def sync_all_events():
                         })
                 except Exception as exc:
                     cal_statuses.append({
+                        "id": stable_calendar_id(configured_calendar),
                         "name": "Calendar",
                         "color": "#4A90E2",
                         "type": "ical",
@@ -3852,7 +3853,7 @@ def sync_all_events():
     # Keep the last complete cache intact when any source fails. Otherwise a
     # temporary outage looks like deleted events both now and after restart.
     if any(str(item.get("status", "")) != "ok" for item in cal_statuses):
-        return {"status": "error", "message": "One or more calendars could not be synchronized"}
+        return {"status": "error", "message": "One or more calendars could not be synchronized", "sourceStatuses": [{"id": s.get("id", ""), "status": "ok" if s.get("status") == "ok" else "error"} for s in cal_statuses]}
 
     events_by_date = {}
     output_budget = MAX_OUTPUT_JSON_BYTES
@@ -3964,6 +3965,7 @@ def sync_all_events():
         "status": "success",
         "totalEvents": len(all_events),
         "calendars": len(cal_statuses),
+        "sourceStatuses": [{"id": s.get("id", ""), "status": "ok" if s.get("status") == "ok" else "error"} for s in cal_statuses],
     }
 
 

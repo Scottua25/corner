@@ -53,6 +53,9 @@ class CalendarAccountsTest(unittest.TestCase):
             with mock.patch.object(module.fe, '_secret_tool', side_effect=secret_tool), mock.patch.object(module.fe, 'fetch_calendar', return_value={'status': 'ok'}):
                 result = module.run({'action': 'add_ics', 'name': 'Private', 'url': url})
                 identifier = result['calendars'][0]['id']
+                renamed = module.run({'action': 'rename', 'id': identifier, 'name': 'Renamed'})
+                self.assertEqual(renamed['calendars'][0]['name'], 'Renamed')
+                self.assertEqual(renamed['calendars'][0]['id'], identifier)
                 data = Path(module.fe.CONFIG_PATH).read_text()
                 self.assertNotIn(url, data)
                 self.assertEqual(json.loads(data)[0]['url'], '@keyring')

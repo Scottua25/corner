@@ -152,6 +152,12 @@ def run(payload):
             except FileNotFoundError:
                 pass
         return {"status": "success"}
+    elif action == "rename":
+        identifier = str(payload.get("id") or "")
+        match = next((entry for entry in entries if fe.stable_calendar_id(entry) == identifier), None)
+        if not match or fe.calendar_kind(match) != "ics":
+            raise ValueError("Subscription not found")
+        match["name"] = safe_name(payload.get("name"))
     elif action == "color":
         identifier, color = str(payload.get("id") or ""), str(payload.get("color") or "")
         if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):

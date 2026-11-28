@@ -47,14 +47,16 @@ Item {
     let next = JSON.parse(JSON.stringify(rawSettings))
     if (group) { if (!next[group] || typeof next[group] !== "object" || Array.isArray(next[group])) next[group] = {}; next[group][key] = value }
     else next[key] = value
-    rawSettings = next; preferences = Settings.normalize(next); settingsError = ""; settingsDirty = true; if (!settingsConflict) settingsSave.restart()
+    if (JSON.stringify(next) === JSON.stringify(rawSettings)) return
+    rawSettings = next; preferences = Settings.normalize(next); settingsError = settingsConflict ? "Settings changed externally; reload to discard unsaved edits" : ""; settingsDirty = true; if (!settingsConflict) settingsSave.restart()
   }
   function resetSettings() {
     if (!settingsValid) return
     let next = JSON.parse(JSON.stringify(rawSettings))
     for (let key of ["position", "clockFormat", "dateFormat", "animations", "animationDuration", "hoverEnabled", "hoverExitDelay", "confirmPower"]) delete next[key]
-    let keys = { workspace: ["count", "orientation", "mode", "sidebarPosition"], controls: ["order", "hidden", "showWeather", "showCalendar"], calendar: ["source", "enabled", "syncMinutes", "weekStart", "showUpcoming", "hiddenCalendars", "defaultCalendarId"], weather: ["provider", "location", "units", "refreshMinutes"], indicators: ["persistent", "contextual"] }
+    let keys = { workspace: ["count", "orientation", "mode", "sidebarPosition"], controls: ["order", "hidden", "showWeather", "showCalendar"], calendar: ["source", "enabled", "syncMinutes", "weekStart", "showUpcoming", "hiddenCalendars"], weather: ["provider", "location", "units", "refreshMinutes"], indicators: ["persistent", "contextual", "caffeine", "dnd", "mute"] }
     for (let group in keys) if (next[group] && typeof next[group] === "object" && !Array.isArray(next[group])) for (let key of keys[group]) delete next[group][key]
+    if (JSON.stringify(next) === JSON.stringify(rawSettings)) return
     rawSettings = next; preferences = Settings.normalize(next); settingsDirty = true; if (!settingsConflict) settingsSave.restart()
   }
   function retrySettings() { if (settingsValid && settingsDirty && !settingsSaving && !settingsConflict) settingsSave.restart() }
@@ -77,7 +79,7 @@ Item {
     watchChanges: true; printErrors: false; blockLoading: true; atomicWrites: true
     onFileChanged: reload()
     onLoaded: { try { let data = text(); if (data.length > 262144) throw new Error("too large"); let obj = JSON.parse(data); if (!obj || typeof obj !== "object" || Array.isArray(obj)) throw new Error("not an object"); if (root.settingsDirty && data !== root.settingsDiskText && data !== root.settingsWriteText) { root.settingsConflict = true; settingsSave.stop(); root.settingsError = "Settings changed externally; reload to discard unsaved edits"; return } if (root.settingsDirty) return; root.settingsDiskText = data; root.rawSettings = obj; root.preferences = Settings.normalize(obj); root.settingsValid = true; root.settingsError = "" } catch (e) { settingsSave.stop(); root.settingsValid = false; root.settingsError = "Invalid settings file; back it up before recovery"; console.warn("corner: invalid settings; retaining last valid values") } }
-    onLoadFailed: function(error) { if (error !== FileViewError.FileNotFound) { root.settingsValid = false; root.settingsError = "Could not read settings file" } }
+    onLoadFailed: function(error) { if (error === FileViewError.FileNotFound) { if (root.settingsDirty) { root.settingsConflict = true; settingsSave.stop(); root.settingsError = "Settings file was removed externally; reload to discard unsaved edits" } else { root.settingsDiskText = ""; root.rawSettings = ({}); root.preferences = Settings.normalize({}); root.settingsValid = true; root.settingsError = "" } } else { root.settingsValid = false; root.settingsError = "Could not read settings file" } }
   }
   readonly property string position: "bottom"
   readonly property string effectiveCorner: preferences.position
@@ -96,6 +98,8 @@ Item {
   property real borderAngle: 0
   property real brightness: 0.5
   function menu() { if (shell) shell.toggle("omarchy.menu", JSON.stringify({menu:"root"})) }
+  function calendarDate(key) { let m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(key)); return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12).toLocaleDateString(Qt.locale(Commons.I18n.formatLocale), preferences.dateFormat) : "" }
+  function calendarTime(value) { let m = /^(\d{1,2}):(\d{2})/.exec(String(value)); return m ? Qt.formatTime(new Date(2000, 0, 1, Number(m[1]), Number(m[2])), preferences.clockFormat) : "" }
   function openCalendarWeb() { Quickshell.execDetached(["python3", decodeURIComponent(String(Qt.resolvedUrl("calendar_backend/web_calendar.py")).replace(/^file:\/\//, ""))]) }
   function readBrightness() { if (!brightnessRead.running) brightnessRead.running = true }
   function setBrightness(v) { brightness = v; pendingBrightness = Math.round(v * 100); if (!brightnessSet.running) flushBrightness() }
@@ -128,7 +132,7 @@ Item {
     function status(): string { return JSON.stringify({ screens: root.scopes.length, open: root.scopes.length ? root.scopes[0].pinned : false, weatherUpdated: root.scopes.length ? root.scopes[0].weather.updatedAt : 0, weatherFetching: root.scopes.length ? root.scopes[0].weather.fetching : false, view: root.scopes.length ? root.scopes[0].view : "", calendarEnabled: calendarBackend.enabled, calendarSyncing: calendarBackend.syncing, calendarLastSynced: calendarBackend.lastSynced, calendarDays: Object.keys(calendarBackend.eventsByDate).length, calendarUpcoming: !!calendarBackend.upcoming, calendarFailed: calendarBackend.failed, wifi: Networking.wifiEnabled, idleAvailable: !!root.idle, notificationsAvailable: !!root.notifications, sinkAvailable: !!root.sink, batteryAvailable: !!root.battery }) }
   }
   SystemClock { id: clock; precision: SystemClock.Minutes }
-  CalendarPanel.Backend { id: calendarBackend; enabled: root.preferences.calendarEnabled; syncMinutes: root.preferences.calendarSyncMinutes; hiddenCalendars: root.preferences.calendarHidden; now: clock.date }
+  CalendarPanel.Backend { id: calendarBackend; enabled: root.preferences.calendarEnabled; syncMinutes: root.preferences.calendarSyncMinutes; hiddenCalendars: root.preferences.calendarHidden; clockFormat: root.preferences.clockFormat; dateFormat: root.preferences.dateFormat; now: clock.date }
   PwObjectTracker { objects: [root.sink] }
   Variants {
     model: Quickshell.screens
@@ -152,9 +156,9 @@ Item {
         if (ids.length > 10) { let cut = ids.slice(0, 10); if (cut.indexOf(active) < 0) cut[9] = active; ids = cut }
         return ids.length ? ids : [1]
       }
-      readonly property bool awakeIndicator: root.preferences.persistentIndicators && !!root.idle && root.idle.stayAwake
-      readonly property bool dndIndicator: root.preferences.persistentIndicators && !!root.notifications && root.notifications.doNotDisturb
-      readonly property bool muteIndicator: root.preferences.persistentIndicators && !!root.sink && !!root.sink.audio && root.sink.audio.muted
+      readonly property bool awakeIndicator: root.preferences.caffeineIndicator && !!root.idle && root.idle.stayAwake
+      readonly property bool dndIndicator: root.preferences.dndIndicator && !!root.notifications && root.notifications.doNotDisturb
+      readonly property bool muteIndicator: root.preferences.muteIndicator && !!root.sink && !!root.sink.audio && root.sink.audio.muted
       readonly property bool batteryIndicator: root.preferences.contextualIndicators && !!root.battery && root.battery.ready && root.battery.isLaptopBattery && (root.battery.state === UPowerDeviceState.Charging || (UPower.onBattery && root.battery.percentage <= 0.2))
       readonly property int indicatorCount: (awakeIndicator ? 1 : 0) + (dndIndicator ? 1 : 0) + (muteIndicator ? 1 : 0) + (batteryIndicator ? 1 : 0)
       property bool canSuspend: false
@@ -339,9 +343,9 @@ Item {
                   Text { anchors.centerIn: parent; anchors.verticalCenterOffset: 4; text: clock.date.toLocaleDateString(Qt.locale(Commons.I18n.formatLocale), "d"); textFormat: Text.PlainText; color: root.ink; font.bold: true; font.pixelSize: 17 }
                 }
                 Column { anchors.left: parent.left; anchors.leftMargin: 60; anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter; spacing: 4
-                  Text { width: parent.width; text: clock.date.toLocaleDateString(Qt.locale(Commons.I18n.formatLocale), "ddd, MMM d"); textFormat: Text.PlainText; color: root.ink; font.pixelSize: 13; font.bold: true; elide: Text.ElideRight }
+                  Text { width: parent.width; text: clock.date.toLocaleDateString(Qt.locale(Commons.I18n.formatLocale), root.preferences.dateFormat); textFormat: Text.PlainText; color: root.ink; font.pixelSize: 13; font.bold: true; elide: Text.ElideRight }
                   Text { width: parent.width; text: !root.preferences.calendarShowUpcoming ? "Calendar" : calendarBackend.upcoming ? calendarBackend.upcoming.event.title : calendarBackend.enabled ? "No upcoming events" : "Calendar sync off"; textFormat: Text.PlainText; color: Qt.alpha(root.ink, 0.65); font.pixelSize: 10; elide: Text.ElideRight }
-                  Text { width: parent.width; visible: root.preferences.calendarShowUpcoming && !!calendarBackend.upcoming; text: calendarBackend.upcoming ? calendarBackend.upcoming.date + " · " + calendarBackend.upcoming.event.startTime : ""; textFormat: Text.PlainText; color: Qt.alpha(root.ink, 0.55); font.pixelSize: 9; elide: Text.ElideRight }
+                  Text { width: parent.width; visible: root.preferences.calendarShowUpcoming && !!calendarBackend.upcoming; text: calendarBackend.upcoming ? root.calendarDate(calendarBackend.upcoming.date) + " · " + (calendarBackend.upcoming.event.allDay ? "All day" : root.calendarTime(calendarBackend.upcoming.event.startTime)) : ""; textFormat: Text.PlainText; color: Qt.alpha(root.ink, 0.55); font.pixelSize: 9; elide: Text.ElideRight }
                 }
                 Accessible.role: Accessible.Button; Accessible.name: "Open calendar"
               }
@@ -473,6 +477,8 @@ Item {
               id: weatherView; width: parent.width; height: parent.height - 44; bar: networkBar
               viewActive: scope.pinned && scope.view === "weather"
               cornerLocation: root.preferences.weatherLocation
+              onCornerLocationRequested: value => root.updateSetting("weather", "location", value)
+              cornerClockFormat: root.preferences.clockFormat
               cornerProvider: root.preferences.weatherProvider
               settings: ({ unit: root.preferences.weatherUnits === "system" ? "" : root.preferences.weatherUnits, refreshMinutes: root.preferences.weatherRefreshMinutes })
               onBackRequested: scope.closeAll()
@@ -506,7 +512,7 @@ Item {
               MiniButton { label: "‹"; tip: "Back to dashboard"; onClicked: scope.view = "dashboard" }
               Text { anchors.verticalCenter: parent.verticalCenter; text: "Settings"; textFormat: Text.PlainText; color: root.ink; font.pixelSize: 15; font.bold: true }
             }
-            SettingsPanel { id: settingsView; width: parent.width; height: Math.max(0, parent.height - 44); preferences: root.preferences; calendarSources: calendarBackend.availableCalendars; calendarAccounts: calendarBackend.accountItems; calendarBusy: calendarBackend.accountBusy; calendarMessage: calendarBackend.accountMessage; calendarSyncFailed: calendarBackend.failed; previewTime: clock.date; version: root.manifest && root.manifest.version ? root.manifest.version : "0.1.0"; errorText: root.settingsError; settingsValid: root.settingsValid; settingsDirty: root.settingsDirty; settingsSaving: root.settingsSaving; settingsConflict: root.settingsConflict; onChange: (group, key, value) => root.updateSetting(group, key, value); onResetRequested: root.resetSettings(); onRetryRequested: root.retrySettings(); onReloadRequested: root.reloadSettings(); onRecoverRequested: root.recoverSettings(); onAccountRequest: (action, data) => calendarBackend.accountRequest(action, data) }
+            SettingsPanel { id: settingsView; width: parent.width; height: Math.max(0, parent.height - 44); preferences: root.preferences; calendarSources: calendarBackend.availableCalendars; calendarAccounts: calendarBackend.accountItems; calendarBusy: calendarBackend.accountBusy; calendarSyncing: calendarBackend.syncing; calendarResultSerial: calendarBackend.accountResultSerial; calendarResultAction: calendarBackend.accountResultAction; calendarResultSucceeded: calendarBackend.accountResultSucceeded; calendarMessage: calendarBackend.accountMessage; calendarSyncFailed: calendarBackend.failed; calendarStatusKnown: calendarBackend.sourceStatuses.length > 0; previewTime: clock.date; version: root.manifest && root.manifest.version ? root.manifest.version : "0.1.0"; errorText: root.settingsError; settingsValid: root.settingsValid; settingsDirty: root.settingsDirty; settingsSaving: root.settingsSaving; settingsConflict: root.settingsConflict; onChange: (group, key, value) => root.updateSetting(group, key, value); onResetRequested: root.resetSettings(); onRetryRequested: root.retrySettings(); onReloadRequested: root.reloadSettings(); onRecoverRequested: root.recoverSettings(); onAccountRequest: (action, data) => calendarBackend.accountRequest(action, data) }
           }
           QtObject {
             id: networkBar
