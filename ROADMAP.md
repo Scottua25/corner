@@ -2,7 +2,7 @@
 
 ## Established
 
-- Native Omarchy replacement bar in the existing Quickshell process, with a persistent masked surface, zero reservation, six selectable edge positions, clock, hover expansion, dashboard and rollback path.
+- Native Omarchy replacement bar in the existing Quickshell process, with a persistent masked surface, zero reservation, four selectable corner positions, clock, hover expansion, dashboard and rollback path.
 - Island-derived theme-aware presentation, workspace controls, tray, session menu, weather and calendar cards, and embedded network, Bluetooth, power, audio, weather and calendar views. Omarchy notifications and OSD remain native.
 - Categorized settings with validated, atomic external persistence and preservation of unknown fields. Position, clock/date, workspaces, visibility and ordering, weather, calendar filters and core behavior have implemented controls.
 - Optional Chronica-derived calendar backend with on-demand Python synchronization, persistent cache, event dots, selected-day agenda, calendar visibility, multiple read-only subscriptions and local calendars. Agenda scrolling is independent of the month grid; event time and title occupy separate columns.
@@ -18,7 +18,7 @@
 
 ## Later
 
-- Live-test all six screen positions with real pointer input, including transitions, indicator targets, workspace sidebars, panel bounds and theme borders. Complete supported settings only when the corresponding behavior exists: weather provider selection, dismissal preferences and finer control animations are not implemented; default writable calendar selection and remote account management remain experimental. Validate live text entry and control ordering.
+- Live-test all four screen positions with real pointer input, including transitions, indicator targets, workspace sidebars, panel bounds and theme borders. Complete supported settings only when the corresponding behavior exists: weather provider selection, dismissal preferences and finer control animations are not implemented; default writable calendar selection and remote account management remain experimental. Validate live text entry and control ordering.
 - Profile comparable idle CPU, memory, subprocess activity and network requests before and after optimization, with calendar enabled and disabled and cached data loaded. Ensure no calendar helper persists between operations; do not infer savings from incomparable historical samples.
 - Test native panel navigation, tray menus, fullscreen, theme changes, multiple monitors, disabled animations and physical global shortcuts. Some Hyprland shortcuts may produce no observed event for dismissal.
 - Revisit deferred media, notifications and screenshot features only after the core is stable.

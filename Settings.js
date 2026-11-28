@@ -12,7 +12,7 @@ function inputValue(group, key, value) {
 }
 function valid(group, key, value) {
   var path = group ? group + "." + key : key
-  var enums = { position: ["top-left", "top-center", "top-right", "bottom-left", "bottom-center", "bottom-right"], clockFormat: ["h:mm AP", "HH:mm"], animations: ["system", "off"], "workspace.orientation": ["horizontal", "vertical"], "workspace.sidebarPosition": ["automatic", "left", "right"], "workspace.mode": ["fixed", "dynamic"], "weather.units": ["system", "metric", "imperial"], "calendar.weekStart": ["locale", "monday", "sunday"] }
+  var enums = { position: ["top-left", "top-right", "bottom-left", "bottom-right"], clockFormat: ["h:mm AP", "HH:mm"], animations: ["system", "off"], "workspace.orientation": ["horizontal", "vertical"], "workspace.sidebarPosition": ["automatic", "left", "right"], "workspace.mode": ["fixed", "dynamic"], "weather.units": ["system", "metric", "imperial"], "calendar.weekStart": ["locale", "monday", "sunday"] }
   if (enums[path]) return enums[path].indexOf(value) >= 0
   if (["hoverEnabled", "confirmPower", "controls.showWeather", "controls.showCalendar", "calendar.enabled", "calendar.showUpcoming", "indicators.persistent", "indicators.contextual"].indexOf(path) >= 0) return typeof value === "boolean"
   if (path === "dateFormat") return typeof value === "string" && value.trim().length > 0 && value.length <= 120
@@ -30,7 +30,7 @@ function normalize(raw) {
   var count = Number(w.count), format = string(v.clockFormat, "h:mm AP", 80);
   return {
     version: 1, clockFormat: format || "h:mm AP", dateFormat: string(v.dateFormat, "ddd, MMM d", 120) || "ddd, MMM d",
-    position: oneOf(v.position === "middle-left" ? "bottom-left" : v.position === "middle-right" ? "bottom-right" : v.position, ["top-left", "top-center", "top-right", "bottom-left", "bottom-center", "bottom-right"], "bottom-right"),
+    position: oneOf(v.position === "top-center" ? "top-right" : v.position === "bottom-center" ? "bottom-right" : v.position === "middle-left" ? "bottom-left" : v.position === "middle-right" ? "bottom-right" : v.position, ["top-left", "top-right", "bottom-left", "bottom-right"], "bottom-right"),
     workspaceCount: Number.isInteger(count) && count >= 1 && count <= 10 ? count : 5,
     workspaceOrientation: oneOf(w.orientation, ["horizontal", "vertical"], "horizontal"),
     workspaceSidebarPosition: oneOf(w.sidebarPosition, ["automatic", "left", "right"], "automatic"),

@@ -9,11 +9,15 @@ assert.strictEqual(context.valid('workspace', 'count', 10), true);
 assert.strictEqual(context.valid('workspace', 'count', 11), false);
 assert.strictEqual(context.valid('workspace', 'sidebarPosition', 'left'), true);
 assert.strictEqual(context.valid('workspace', 'sidebarPosition', 'sideways'), false);
-for (const position of ['top-left', 'top-center', 'top-right', 'bottom-left', 'bottom-center', 'bottom-right']) {
+for (const position of ['top-left', 'top-right', 'bottom-left', 'bottom-right']) {
   assert.strictEqual(context.valid('', 'position', position), true);
   assert.strictEqual(context.normalize({position}).position, position);
 }
 assert.strictEqual(context.valid('', 'position', 'middle-left'), false);
+assert.strictEqual(context.valid('', 'position', 'top-center'), false);
+assert.strictEqual(context.valid('', 'position', 'bottom-center'), false);
+assert.strictEqual(context.normalize({position: 'top-center'}).position, 'top-right');
+assert.strictEqual(context.normalize({position: 'bottom-center'}).position, 'bottom-right');
 assert.strictEqual(context.normalize({position: 'middle-left'}).position, 'bottom-left');
 assert.strictEqual(context.normalize({position: 'middle-right'}).position, 'bottom-right');
 assert.strictEqual(context.normalize({position: 'unknown'}).position, 'bottom-right');
