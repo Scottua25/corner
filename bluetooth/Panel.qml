@@ -29,11 +29,12 @@ Panel {
   readonly property var adapter: Bluetooth.defaultAdapter
 
   // True while this instance owes BlueZ a StopDiscovery: set when it starts
-  // discovery (or opens onto a session already running) and cleared once
+  // discovery and cleared once
   // discovery is confirmed down after close. Ownership, not state — BlueZ's
   // Discovering property also reflects sessions other clients hold, which are
   // never this panel's to stop.
   property bool owesDiscoveryStop: false
+  property bool discoveryRequested: false
   readonly property var devices: Bluetooth.devices ? Bluetooth.devices.values : []
   readonly property var pipewireNodes: Pipewire.nodes ? Pipewire.nodes.values : []
   property var pendingAudioOutputDevice: null
@@ -412,17 +413,13 @@ Panel {
 
   onOpenedChanged: {
     if (opened) {
-      // Adopt a discovery session that is already running — a popout handoff
-      // from another monitor, or one leaked by an instance that could not
-      // finish its own stop — so this close settles it either way.
-      if (adapter !== null && adapter.discovering) owesDiscoveryStop = true
       if (connectedDevices.length > 0) { focusSection = "connected"; selectedIndex = 0 }
       else if (knownDevices.length > 0) { focusSection = "known"; selectedIndex = 0 }
       else if (discoveredDevices.length > 0) { focusSection = "discovered"; selectedIndex = 0 }
       else { focusSection = "header" }
       actionFocused = false
       cursorActive = false
-    }
+    } else discoveryRequested = false
   }
 
   // Another per-monitor instance of this widget whose panel is open, if any.
@@ -433,7 +430,7 @@ Panel {
     if (!bar || typeof bar.moduleWidgets !== "function") return null
     var items = bar.moduleWidgets(moduleName)
     for (var i = 0; i < items.length; i++) {
-      if (items[i] && items[i] !== root && items[i].opened === true) return items[i]
+      if (items[i] && items[i] !== root && items[i].opened === true && items[i].discoveryRequested) return items[i]
     }
     return null
   }
@@ -505,14 +502,13 @@ Panel {
   visible: adapter !== null
 
   // BlueZ rejects StartDiscovery while the adapter is still powering up, and
-  // discovery can also time out on its own. While the panel is open, keep
-  // nudging it back on so an enabled adapter is always scanning.
+  // Retry only while the user has requested discovery in this open panel.
   Timer {
     id: discoveryRetry
     interval: 1000
     repeat: true
     triggeredOnStart: true
-    running: root.opened && root.adapter !== null && root.adapter.enabled && !root.adapter.discovering
+    running: root.opened && root.discoveryRequested && root.adapter !== null && root.adapter.enabled && !root.adapter.discovering
     onTriggered: {
       root.owesDiscoveryStop = true
       root.adapter.discovering = true
@@ -538,7 +534,7 @@ Panel {
     interval: 1000
     repeat: true
     property int attempts: 0
-    running: !root.opened && root.owesDiscoveryStop && root.adapter !== null && root.adapter.discovering === true
+    running: (!root.opened || !root.discoveryRequested) && root.owesDiscoveryStop && root.adapter !== null && root.adapter.discovering === true
     onRunningChanged: if (running) attempts = 0
     onTriggered: {
       // The scan now serves the open panel, so the debt moves with it — B may
@@ -666,6 +662,7 @@ Panel {
       onDeleteRequested: if (root.cursorActive) root.deleteSelected()
       onTextKey: function(t) {
         if (t === "b" || t === "B") root.toggleBluetooth()
+        if ((t === "s" || t === "S") && root.adapter && root.adapter.enabled) root.discoveryRequested = !root.discoveryRequested
       }
 
       Column {
@@ -750,6 +747,20 @@ Panel {
         // grow the popup past the screen.
         PanelSeparator {
           foreground: root.bar.foreground
+        }
+
+        Rectangle {
+          width: parent.width; height: 32; radius: 10
+          visible: !!root.adapter && root.adapter.enabled
+          color: root.discoveryRequested ? Qt.alpha(Commons.Color.accent, 0.25) : Qt.alpha(root.bar.foreground, scanMouse.containsMouse ? 0.14 : 0.08)
+          Accessible.role: Accessible.Button
+          Accessible.name: root.discoveryRequested ? "Stop Bluetooth discovery" : "Scan for Bluetooth devices"
+          Text {
+            anchors.centerIn: parent; textFormat: Text.PlainText
+            text: root.discoveryRequested ? "Stop scanning" : "Scan for devices"
+            color: root.bar.foreground; font.family: root.bar.fontFamily; font.pixelSize: Style.font.bodySmall
+          }
+          MouseArea { id: scanMouse; anchors.fill: parent; hoverEnabled: true; onClicked: root.discoveryRequested = !root.discoveryRequested }
         }
 
         Column {
@@ -853,7 +864,7 @@ Panel {
           visible: root.connectedDevices.length === 0 && root.scrollRows.length === 0
           text: !root.adapter ? Commons.I18n.t("bluetooth.noBluetoothAdapter")
               : !root.adapter.enabled ? Commons.I18n.t("bluetooth.turnOnToScan")
-              : Commons.I18n.t("bluetooth.scanning")
+              : root.discoveryRequested ? Commons.I18n.t("bluetooth.scanning") : "Scan to find new devices"
           color: Qt.darker(root.bar.foreground, 1.5)
           font.family: root.bar.fontFamily
           font.pixelSize: Style.font.bodySmall
