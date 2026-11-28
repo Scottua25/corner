@@ -1,23 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-repo=$(cd "$(dirname "$0")/.." && pwd)
-config="$HOME/.config/omarchy/shell.json"
-plugin="$HOME/.config/omarchy/plugins/corner.bar"
-backup="$repo/shell-before-corner.json"
-[[ -f "$backup" ]] || { echo "Missing backup: $backup" >&2; exit 1; }
-python3 - "$config" "$backup" <<'PY'
-import json, os, sys, tempfile
-path, backup = sys.argv[1:]
-with open(path) as f: data = json.load(f)
-with open(backup) as f: previous = json.load(f)
-bar = data.setdefault('bar', {})
-old = previous.get('bar', {})
-if 'id' in old: bar['id'] = old['id']
-else: bar.pop('id', None)
-fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix='.corner-')
-with os.fdopen(fd, 'w') as f: json.dump(data, f, indent=2); f.write('\n')
-os.replace(tmp, path)
-PY
-if [[ -L "$plugin" && "$(readlink "$plugin")" == "$repo" ]]; then unlink "$plugin"; fi
-omarchy-shell -q shell rescanPlugins
-systemctl --user start omarchy-island.service
+case ${1:-} in
+  '') exec "$(dirname "$0")/manage" rollback ;;
+  --update) exec "$(dirname "$0")/manage" rollback-update ;;
+  *) echo 'Usage: scripts/rollback [--update]' >&2; exit 1 ;;
+esac
