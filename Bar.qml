@@ -54,7 +54,7 @@ Item {
     if (!settingsValid) return
     let next = JSON.parse(JSON.stringify(rawSettings))
     for (let key of ["position", "clockFormat", "dateFormat", "animations", "animationDuration", "hoverEnabled", "hoverExitDelay", "confirmPower"]) delete next[key]
-    let keys = { workspace: ["count", "orientation", "mode", "sidebarPosition"], controls: ["order", "hidden", "showWeather", "showCalendar"], calendar: ["source", "enabled", "syncMinutes", "weekStart", "showUpcoming", "hiddenCalendars"], weather: ["provider", "location", "units", "refreshMinutes"], indicators: ["persistent", "contextual", "caffeine", "dnd", "mute"] }
+    let keys = { workspace: ["count", "orientation", "mode", "sidebarPosition"], controls: ["order", "hidden", "showWeather", "showCalendar"], calendar: ["enabled", "syncMinutes", "weekStart", "showUpcoming", "hiddenCalendars"], weather: ["location", "units", "refreshMinutes"], indicators: ["persistent", "contextual", "caffeine", "dnd", "mute"] }
     for (let group in keys) if (next[group] && typeof next[group] === "object" && !Array.isArray(next[group])) for (let key of keys[group]) delete next[group][key]
     if (JSON.stringify(next) === JSON.stringify(rawSettings)) return
     rawSettings = next; preferences = Settings.normalize(next); settingsDirty = true; if (!settingsConflict) settingsSave.restart()
@@ -141,7 +141,6 @@ Item {
       required property var modelData
       readonly property bool leftEdge: root.effectiveCorner.endsWith("-left")
       readonly property bool topEdge: root.effectiveCorner.startsWith("top-")
-      readonly property bool middleEdge: root.effectiveCorner.startsWith("middle-")
       readonly property var weather: weatherView
       property bool pinned: false
       property bool hover: false
@@ -224,13 +223,13 @@ Item {
         Rectangle {
           id: surface
           x: scope.leftEdge ? 0 : parent.width - width
-          y: scope.middleEdge ? (parent.height - height) / 2 : scope.topEdge ? 0 : parent.height - height
-          width: Math.min(win.width, scope.pinned ? ((scope.view !== "dashboard" ? 480 : 440) + (scope.middleEdge ? scope.idleWidth + 16 : 0)) : scope.hover ? quickActions.implicitWidth + 24 + (scope.muteIndicator ? 40 : 0) : scope.idleWidth + scope.indicatorCount * 26)
+          y: scope.topEdge ? 0 : parent.height - height
+          width: Math.min(win.width, scope.pinned ? (scope.view !== "dashboard" ? 480 : 440) : scope.hover ? quickActions.implicitWidth + 24 + (scope.muteIndicator ? 40 : 0) : scope.idleWidth + scope.indicatorCount * 26)
           height: Math.min(win.height, scope.pinned ? (scope.view === "session" ? sessionContent.implicitHeight + 68 + (scope.topEdge ? 36 : 0) : scope.view !== "dashboard" ? Math.max(160, scope.toolHeight + 76 + (scope.topEdge ? 36 : 0)) : dashboardContents.implicitHeight + 70) : scope.hover ? 60 : scope.idleHeight)
           topLeftRadius: !scope.leftEdge && !scope.topEdge ? Math.min(Commons.Style.cornerRadius, height / 2) : 0
           topRightRadius: scope.leftEdge && !scope.topEdge ? Math.min(Commons.Style.cornerRadius, height / 2) : 0
-          bottomLeftRadius: !scope.leftEdge && (scope.topEdge || scope.middleEdge) ? Math.min(Commons.Style.cornerRadius, height / 2) : 0
-          bottomRightRadius: scope.leftEdge && (scope.topEdge || scope.middleEdge) ? Math.min(Commons.Style.cornerRadius, height / 2) : 0
+          bottomLeftRadius: !scope.leftEdge && scope.topEdge ? Math.min(Commons.Style.cornerRadius, height / 2) : 0
+          bottomRightRadius: scope.leftEdge && scope.topEdge ? Math.min(Commons.Style.cornerRadius, height / 2) : 0
           color: root.bg; clip: true
           Behavior on width { NumberAnimation { duration: root.preferences.animations === "off" ? 0 : Commons.Style.duration(root.preferences.animationDuration); easing.type: Easing.OutCubic } }
           Behavior on height { NumberAnimation { duration: root.preferences.animations === "off" ? 0 : Commons.Style.duration(root.preferences.animationDuration); easing.type: Easing.OutCubic } }
@@ -241,7 +240,7 @@ Item {
           Row {
             z: 1 // Indicators keep their own targets as the clock hit area contracts.
             x: scope.leftEdge ? scope.idleWidth : parent.width - scope.idleWidth - width
-            y: scope.middleEdge ? (parent.height - height) / 2 : scope.topEdge ? (scope.idleHeight - height) / 2 : parent.height - (scope.idleHeight + height) / 2
+            y: scope.topEdge ? (scope.idleHeight - height) / 2 : parent.height - (scope.idleHeight + height) / 2
             spacing: 2
             opacity: scope.hover || scope.pinned ? 0 : 1
             visible: opacity > 0; enabled: !scope.hover && !scope.pinned
@@ -253,7 +252,7 @@ Item {
           }
           Island.BarGlyph {
             x: scope.leftEdge ? parent.width - width - 8 : 8
-            y: scope.middleEdge ? (parent.height - height) / 2 : scope.topEdge ? 18 : parent.height - height - 18
+            y: scope.topEdge ? 18 : parent.height - height - 18
             width: 24; visible: scope.hover && !scope.pinned && scope.muteIndicator && quickActions.opacity > 0.95
             glyph: "󰖁"; color: Commons.Color.accent; glyphFont: Commons.Style.font.family
             Accessible.role: Accessible.Button; Accessible.name: "Unmute audio"
@@ -262,7 +261,7 @@ Item {
           Island.QuickActions {
             id: quickActions
             x: scope.leftEdge ? 12 : parent.width - width - 12
-            y: scope.middleEdge ? (parent.height - height) / 2 : scope.topEdge ? 8 : parent.height - height - 8
+            y: scope.topEdge ? 8 : parent.height - height - 8
             cornerPosition: root.effectiveCorner; clockHidden: true; timeText: Qt.formatTime(clock.date, root.preferences.clockFormat)
             clockHovered: clockHit.containsMouse
             pct: root.battery ? root.battery.percentage : 0; hasBattery: !!root.battery && root.battery.ready
@@ -276,7 +275,7 @@ Item {
             onDndToggle: if (root.notifications) root.notifications.setDoNotDisturb(!root.notifications.doNotDisturb)
           }
           Flickable {
-            anchors.fill: parent; anchors.margins: 16; anchors.topMargin: scope.topEdge ? 52 : 16; anchors.bottomMargin: !scope.topEdge && !scope.middleEdge ? 52 : 16; anchors.leftMargin: scope.middleEdge && scope.leftEdge ? scope.idleWidth + 32 : 16; anchors.rightMargin: scope.middleEdge && !scope.leftEdge ? scope.idleWidth + 32 : 16
+            anchors.fill: parent; anchors.margins: 16; anchors.topMargin: scope.topEdge ? 52 : 16; anchors.bottomMargin: !scope.topEdge ? 52 : 16
             contentWidth: width; contentHeight: dashboardContents.implicitHeight; clip: true; boundsBehavior: Flickable.StopAtBounds
             opacity: scope.pinned && scope.view === "dashboard" ? Math.max(0, Math.min(1, (surface.height - 120) / 120)) : 0
             visible: opacity > 0; enabled: scope.pinned && opacity > 0.95
@@ -394,7 +393,7 @@ Item {
             }
           }
           Column {
-            anchors.fill: parent; anchors.margins: 16; anchors.topMargin: scope.topEdge ? 52 : 16; anchors.leftMargin: scope.middleEdge && scope.leftEdge ? scope.idleWidth + 32 : 16; anchors.rightMargin: scope.middleEdge && !scope.leftEdge ? scope.idleWidth + 32 : 16; spacing: 8
+            anchors.fill: parent; anchors.margins: 16; anchors.topMargin: scope.topEdge ? 52 : 16; spacing: 8
             visible: scope.pinned && scope.view === "network"
             MiniButton { label: "‹"; tip: "Back to dashboard"; onClicked: scope.view = "dashboard" }
             Network.Panel {
@@ -406,7 +405,7 @@ Item {
             }
           }
           Column {
-            anchors.fill: parent; anchors.margins: 16; anchors.topMargin: scope.topEdge ? 52 : 16; anchors.leftMargin: scope.middleEdge && scope.leftEdge ? scope.idleWidth + 32 : 16; anchors.rightMargin: scope.middleEdge && !scope.leftEdge ? scope.idleWidth + 32 : 16; spacing: 8
+            anchors.fill: parent; anchors.margins: 16; anchors.topMargin: scope.topEdge ? 52 : 16; spacing: 8
             visible: scope.pinned && scope.view === "session"
             Row {
               spacing: 10
@@ -452,25 +451,25 @@ Item {
             }
           }
           Column {
-            anchors.fill: parent; anchors.margins: 16; anchors.topMargin: scope.topEdge ? 52 : 16; anchors.leftMargin: scope.middleEdge && scope.leftEdge ? scope.idleWidth + 32 : 16; anchors.rightMargin: scope.middleEdge && !scope.leftEdge ? scope.idleWidth + 32 : 16; spacing: 8
+            anchors.fill: parent; anchors.margins: 16; anchors.topMargin: scope.topEdge ? 52 : 16; spacing: 8
             visible: scope.pinned && scope.view === "bluetooth"
             MiniButton { label: "‹"; tip: "Back to dashboard"; onClicked: scope.view = "dashboard" }
             BluetoothPanel.Panel { id: bluetoothView; width: parent.width; height: parent.height - 44; viewActive: scope.pinned && scope.view === "bluetooth"; bar: networkBar; onBackRequested: scope.closeAll() }
           }
           Column {
-            anchors.fill: parent; anchors.margins: 16; anchors.topMargin: scope.topEdge ? 52 : 16; anchors.leftMargin: scope.middleEdge && scope.leftEdge ? scope.idleWidth + 32 : 16; anchors.rightMargin: scope.middleEdge && !scope.leftEdge ? scope.idleWidth + 32 : 16; spacing: 8
+            anchors.fill: parent; anchors.margins: 16; anchors.topMargin: scope.topEdge ? 52 : 16; spacing: 8
             visible: scope.pinned && scope.view === "power"
             MiniButton { label: "‹"; tip: "Back to dashboard"; onClicked: scope.view = "dashboard" }
             PowerPanel.Panel { id: powerView; width: parent.width; height: parent.height - 44; viewActive: scope.pinned && scope.view === "power"; bar: networkBar; onBackRequested: scope.closeAll() }
           }
           Column {
-            anchors.fill: parent; anchors.margins: 16; anchors.topMargin: scope.topEdge ? 52 : 16; anchors.leftMargin: scope.middleEdge && scope.leftEdge ? scope.idleWidth + 32 : 16; anchors.rightMargin: scope.middleEdge && !scope.leftEdge ? scope.idleWidth + 32 : 16; spacing: 8
+            anchors.fill: parent; anchors.margins: 16; anchors.topMargin: scope.topEdge ? 52 : 16; spacing: 8
             visible: scope.pinned && scope.view === "audio"
             MiniButton { label: "‹"; tip: "Back to dashboard"; onClicked: scope.view = "dashboard" }
             AudioPanel.Panel { id: audioView; width: parent.width; height: parent.height - 44; viewActive: scope.pinned && scope.view === "audio"; bar: networkBar; onBackRequested: scope.closeAll() }
           }
           Column {
-            anchors.fill: parent; anchors.margins: 16; anchors.topMargin: scope.topEdge ? 52 : 16; anchors.leftMargin: scope.middleEdge && scope.leftEdge ? scope.idleWidth + 32 : 16; anchors.rightMargin: scope.middleEdge && !scope.leftEdge ? scope.idleWidth + 32 : 16; spacing: 8
+            anchors.fill: parent; anchors.margins: 16; anchors.topMargin: scope.topEdge ? 52 : 16; spacing: 8
             visible: scope.pinned && scope.view === "weather"
             MiniButton { label: "‹"; tip: "Back to dashboard"; onClicked: scope.view = "dashboard" }
             WeatherPanel.Panel {
@@ -500,13 +499,13 @@ Item {
             }
           }
           Column {
-            anchors.fill: parent; anchors.margins: 16; anchors.topMargin: scope.topEdge ? 52 : 16; anchors.leftMargin: scope.middleEdge && scope.leftEdge ? scope.idleWidth + 32 : 16; anchors.rightMargin: scope.middleEdge && !scope.leftEdge ? scope.idleWidth + 32 : 16; spacing: 8
+            anchors.fill: parent; anchors.margins: 16; anchors.topMargin: scope.topEdge ? 52 : 16; spacing: 8
             visible: scope.pinned && scope.view === "calendar"
             MiniButton { label: "‹"; tip: "Back to dashboard"; onClicked: scope.view = "dashboard" }
             CalendarPanel.Panel { id: calendarView; width: parent.width; height: parent.height - 44; bar: networkBar; calendarData: calendarBackend; cornerWeekStart: root.preferences.calendarWeekStart; cornerClockFormat: root.preferences.clockFormat; cornerDateFormat: root.preferences.dateFormat; viewActive: scope.pinned && scope.view === "calendar"; onBackRequested: scope.closeAll(); onOpenCalendarRequested: root.openCalendarWeb(); onWeekStartRequested: value => root.updateSetting("calendar", "weekStart", value) }
           }
           Column {
-            anchors.fill: parent; anchors.margins: 16; anchors.topMargin: scope.topEdge ? 52 : 16; anchors.leftMargin: scope.middleEdge && scope.leftEdge ? scope.idleWidth + 32 : 16; anchors.rightMargin: scope.middleEdge && !scope.leftEdge ? scope.idleWidth + 32 : 16; spacing: 8
+            anchors.fill: parent; anchors.margins: 16; anchors.topMargin: scope.topEdge ? 52 : 16; spacing: 8
             visible: scope.pinned && scope.view === "settings"
             Row { spacing: 8
               MiniButton { label: "‹"; tip: "Back to dashboard"; onClicked: scope.view = "dashboard" }
@@ -531,7 +530,7 @@ Item {
             font.pixelSize: 30; font.weight: Font.Bold; font.features: { "tnum": 1 }
             transformOrigin: Item.TopLeft
             // Endpoints are measured from the selected screen edge, independently
-            // of the animated surface; centered edges stay vertically centered.
+            // of the animated surface; the selected corner stays fixed.
             property real progress: scope.hover && !scope.pinned ? 1 : 0
             Behavior on progress { NumberAnimation { duration: root.preferences.animations === "off" ? 0 : Commons.Style.duration(root.preferences.animationDuration); easing.type: Easing.OutCubic } }
             readonly property real idleScale: 14 / 30
@@ -546,15 +545,15 @@ Item {
             readonly property real bottomOffset: idleBottom + (quickBottom - idleBottom) * progress
             scale: factor
             x: scope.leftEdge ? idleRight + (quickLeft - idleRight) * progress : surface.width - rightOffset - width * factor
-            y: scope.middleEdge ? (surface.height - height * factor) / 2 : scope.topEdge ? bottomOffset : surface.height - bottomOffset - height * factor
+            y: scope.topEdge ? bottomOffset : surface.height - bottomOffset - height * factor
           }
           Text {
             id: dashboardDate
-            x: scope.middleEdge ? (scope.leftEdge ? 8 : parent.width - width - 8) : scope.leftEdge ? 14 + heroClock.implicitWidth * (14 / 30) + 24 : parent.width - 14 - heroClock.implicitWidth * (14 / 30) - 24 - width
-            y: scope.middleEdge ? heroClock.y - height - 8 : heroClock.y + heroClock.baselineOffset * heroClock.factor - baselineOffset
+            x: scope.leftEdge ? 14 + heroClock.implicitWidth * (14 / 30) + 24 : parent.width - 14 - heroClock.implicitWidth * (14 / 30) - 24 - width
+            y: heroClock.y + heroClock.baselineOffset * heroClock.factor - baselineOffset
             text: clock.date.toLocaleDateString(Qt.locale(Commons.I18n.formatLocale), root.preferences.dateFormat)
             textFormat: Text.PlainText; color: root.ink; font.family: Commons.Style.font.family; font.pixelSize: 14; font.weight: Font.Bold; font.features: { "tnum": 1 }
-            width: Math.min(implicitWidth, Math.max(0, scope.middleEdge ? scope.idleWidth - 16 : surface.width - scope.idleWidth - 88)); elide: scope.leftEdge ? Text.ElideRight : Text.ElideLeft; horizontalAlignment: scope.leftEdge ? Text.AlignLeft : Text.AlignRight
+            width: Math.min(implicitWidth, Math.max(0, surface.width - scope.idleWidth - 88)); elide: scope.leftEdge ? Text.ElideRight : Text.ElideLeft; horizontalAlignment: scope.leftEdge ? Text.AlignLeft : Text.AlignRight
             visible: scope.pinned && scope.view === "dashboard"
             MouseArea { anchors.fill: parent; onClicked: scope.view = "calendar" }
             Accessible.role: Accessible.Button; Accessible.name: "Open calendar, " + text
@@ -565,7 +564,7 @@ Item {
             width: scope.idleWidth + (quickActions.clockBoxWidth - scope.idleWidth) * heroClock.progress
             height: scope.idleHeight + (44 - scope.idleHeight) * heroClock.progress
             x: scope.leftEdge ? heroClock.progress * (12 + quickActions.controlX("clock")) : parent.width - width - heroClock.progress * (12 + quickActions.clockBoxRight)
-            y: scope.middleEdge ? (parent.height - height) / 2 : scope.topEdge ? heroClock.progress * 8 : parent.height - height - heroClock.progress * 8
+            y: scope.topEdge ? heroClock.progress * 8 : parent.height - height - heroClock.progress * 8
             enabled: !scope.pinned
             hoverEnabled: true; cursorShape: Qt.PointingHandCursor
             onEntered: { if (root.preferences.hoverEnabled) { hoverTransfer.stop(); scope.hover = true } }

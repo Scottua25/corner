@@ -24,7 +24,6 @@ Item {
   readonly property real b: Math.max(t, height - half)
   readonly property real rad: Math.max(0, Math.min(rounding, (r - l) / 2, (b - t) / 2))
   readonly property bool isBottom: position.startsWith("bottom-")
-  readonly property bool isMiddle: position.startsWith("middle-")
   readonly property bool isLeft: position.endsWith("-left")
   readonly property bool isRight: position.endsWith("-right")
   readonly property real dx: Math.cos(angle * Math.PI / 180)
@@ -33,8 +32,6 @@ Item {
   function borderPath() {
     const x0=l, x1=r, y0=t, y1=b, q=rad
     if (!attached) return `M ${x0+q} ${y0} L ${x1-q} ${y0} Q ${x1} ${y0} ${x1} ${y0+q} L ${x1} ${y1-q} Q ${x1} ${y1} ${x1-q} ${y1} L ${x0+q} ${y1} Q ${x0} ${y1} ${x0} ${y1-q} L ${x0} ${y0+q} Q ${x0} ${y0} ${x0+q} ${y0}`
-    if (isMiddle && isLeft) return `M ${x0} ${y0} L ${x1-q} ${y0} Q ${x1} ${y0} ${x1} ${y0+q} L ${x1} ${y1-q} Q ${x1} ${y1} ${x1-q} ${y1} L ${x0} ${y1}`
-    if (isMiddle && isRight) return `M ${x1} ${y0} L ${x0+q} ${y0} Q ${x0} ${y0} ${x0} ${y0+q} L ${x0} ${y1-q} Q ${x0} ${y1} ${x0+q} ${y1} L ${x1} ${y1}`
     if (!isBottom && isLeft) return `M ${x1} ${y0} L ${x1} ${y1-q} Q ${x1} ${y1} ${x1-q} ${y1} L ${x0} ${y1}`
     if (!isBottom && isRight) return `M ${x0} ${y0} L ${x0} ${y1-q} Q ${x0} ${y1} ${x0+q} ${y1} L ${x1} ${y1}`
     if (isBottom && isLeft) return `M ${x1} ${y1} L ${x1} ${y0+q} Q ${x1} ${y0} ${x1-q} ${y0} L ${x0} ${y0}`
