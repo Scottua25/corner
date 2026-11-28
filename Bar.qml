@@ -118,6 +118,7 @@ Item {
       id: scope
       required property var modelData
       readonly property bool leftEdge: root.effectiveCorner.endsWith("-left")
+      readonly property bool centerEdge: root.effectiveCorner.endsWith("-center")
       readonly property bool topEdge: root.effectiveCorner.startsWith("top-")
       readonly property bool middleEdge: root.effectiveCorner.startsWith("middle-")
       readonly property var weather: weatherView
@@ -201,14 +202,14 @@ Item {
         MouseArea { anchors.fill: parent; enabled: scope.pinned; onClicked: { scope.closeAll() } }
         Rectangle {
           id: surface
-          x: scope.leftEdge ? 0 : parent.width - width
+          x: scope.centerEdge ? (parent.width - width) / 2 : scope.leftEdge ? 0 : parent.width - width
           y: scope.middleEdge ? (parent.height - height) / 2 : scope.topEdge ? 0 : parent.height - height
-          width: Math.min(win.width, scope.pinned ? ((scope.view !== "dashboard" ? 480 : 440) + (scope.middleEdge ? scope.idleWidth + 16 : 0)) : scope.hover ? quickActions.implicitWidth + 24 + (scope.muteIndicator ? 40 : 0) : scope.idleWidth + scope.indicatorCount * 26)
+          width: Math.min(win.width, scope.pinned ? ((scope.view !== "dashboard" ? 480 : 440) + (scope.middleEdge ? scope.idleWidth + 16 : 0)) : scope.hover ? (scope.centerEdge ? 2 * Math.max(quickActions.controlX("clock") + quickActions.clockBoxWidth / 2, quickActions.implicitWidth - quickActions.controlX("clock") - quickActions.clockBoxWidth / 2) + 24 + (scope.muteIndicator ? 80 : 0) : quickActions.implicitWidth + 24 + (scope.muteIndicator ? 40 : 0)) : scope.idleWidth + scope.indicatorCount * (scope.centerEdge ? 52 : 26))
           height: Math.min(win.height, scope.pinned ? (scope.view === "session" ? sessionContent.implicitHeight + 68 + (scope.topEdge ? 36 : 0) : scope.view !== "dashboard" ? Math.max(160, scope.toolHeight + 76 + (scope.topEdge ? 36 : 0)) : dashboardContents.implicitHeight + 70) : scope.hover ? 60 : scope.idleHeight)
           topLeftRadius: !scope.leftEdge && !scope.topEdge ? Math.min(Commons.Style.cornerRadius, height / 2) : 0
-          topRightRadius: scope.leftEdge && !scope.topEdge ? Math.min(Commons.Style.cornerRadius, height / 2) : 0
+          topRightRadius: (scope.leftEdge || scope.centerEdge) && !scope.topEdge ? Math.min(Commons.Style.cornerRadius, height / 2) : 0
           bottomLeftRadius: !scope.leftEdge && (scope.topEdge || scope.middleEdge) ? Math.min(Commons.Style.cornerRadius, height / 2) : 0
-          bottomRightRadius: scope.leftEdge && (scope.topEdge || scope.middleEdge) ? Math.min(Commons.Style.cornerRadius, height / 2) : 0
+          bottomRightRadius: (scope.leftEdge || scope.centerEdge) && (scope.topEdge || scope.middleEdge) ? Math.min(Commons.Style.cornerRadius, height / 2) : 0
           color: root.bg; clip: true
           Behavior on width { NumberAnimation { duration: root.preferences.animations === "off" ? 0 : Commons.Style.duration(root.preferences.animationDuration); easing.type: Easing.OutCubic } }
           Behavior on height { NumberAnimation { duration: root.preferences.animations === "off" ? 0 : Commons.Style.duration(root.preferences.animationDuration); easing.type: Easing.OutCubic } }
@@ -218,7 +219,7 @@ Item {
           HoverHandler { id: pillHover; enabled: scope.hover && !scope.pinned; onHoveredChanged: { if (hovered) hoverTransfer.stop(); else if (scope.hover && !scope.pinned) hoverTransfer.restart() } }
           Row {
             z: 1 // Indicators keep their own targets as the clock hit area contracts.
-            x: scope.leftEdge ? scope.idleWidth : parent.width - scope.idleWidth - width
+            x: scope.centerEdge ? (parent.width - scope.idleWidth) / 2 - width : scope.leftEdge ? scope.idleWidth : parent.width - scope.idleWidth - width
             y: scope.middleEdge ? (parent.height - height) / 2 : scope.topEdge ? (scope.idleHeight - height) / 2 : parent.height - (scope.idleHeight + height) / 2
             spacing: 2
             opacity: scope.hover || scope.pinned ? 0 : 1
@@ -239,7 +240,7 @@ Item {
           }
           Island.QuickActions {
             id: quickActions
-            x: scope.leftEdge ? 12 : parent.width - width - 12
+            x: scope.centerEdge ? parent.width / 2 - controlX("clock") - clockBoxWidth / 2 : scope.leftEdge ? 12 : parent.width - width - 12
             y: scope.middleEdge ? (parent.height - height) / 2 : scope.topEdge ? 8 : parent.height - height - 8
             cornerPosition: root.effectiveCorner; clockHidden: true; timeText: Qt.formatTime(clock.date, root.preferences.clockFormat)
             clockHovered: clockHit.containsMouse
@@ -521,16 +522,16 @@ Item {
             readonly property real rightOffset: idleRight + (quickRight - idleRight) * progress
             readonly property real bottomOffset: idleBottom + (quickBottom - idleBottom) * progress
             scale: factor
-            x: scope.leftEdge ? idleRight + (quickLeft - idleRight) * progress : surface.width - rightOffset - width * factor
+            x: scope.centerEdge ? (surface.width - width * factor) / 2 : scope.leftEdge ? idleRight + (quickLeft - idleRight) * progress : surface.width - rightOffset - width * factor
             y: scope.middleEdge ? (surface.height - height * factor) / 2 : scope.topEdge ? bottomOffset : surface.height - bottomOffset - height * factor
           }
           Text {
             id: dashboardDate
-            x: scope.middleEdge ? (scope.leftEdge ? 8 : parent.width - width - 8) : scope.leftEdge ? 14 + heroClock.implicitWidth * (14 / 30) + 24 : parent.width - 14 - heroClock.implicitWidth * (14 / 30) - 24 - width
+            x: scope.centerEdge ? (parent.width - heroClock.implicitWidth * (14 / 30)) / 2 - 24 - width : scope.middleEdge ? (scope.leftEdge ? 8 : parent.width - width - 8) : scope.leftEdge ? 14 + heroClock.implicitWidth * (14 / 30) + 24 : parent.width - 14 - heroClock.implicitWidth * (14 / 30) - 24 - width
             y: scope.middleEdge ? heroClock.y - height - 8 : heroClock.y + heroClock.baselineOffset * heroClock.factor - baselineOffset
             text: clock.date.toLocaleDateString(Qt.locale(Commons.I18n.formatLocale), root.preferences.dateFormat)
             textFormat: Text.PlainText; color: root.ink; font.family: Commons.Style.font.family; font.pixelSize: 14; font.weight: Font.Bold; font.features: { "tnum": 1 }
-            width: Math.min(implicitWidth, Math.max(0, scope.middleEdge ? scope.idleWidth - 16 : surface.width - scope.idleWidth - 88)); elide: scope.leftEdge ? Text.ElideRight : Text.ElideLeft; horizontalAlignment: scope.leftEdge ? Text.AlignLeft : Text.AlignRight
+            width: Math.min(implicitWidth, Math.max(0, scope.centerEdge ? (surface.width - scope.idleWidth) / 2 - 48 : scope.middleEdge ? scope.idleWidth - 16 : surface.width - scope.idleWidth - 88)); elide: scope.leftEdge ? Text.ElideRight : Text.ElideLeft; horizontalAlignment: scope.leftEdge ? Text.AlignLeft : Text.AlignRight
             visible: scope.pinned && scope.view === "dashboard"
             MouseArea { anchors.fill: parent; onClicked: scope.view = "calendar" }
             Accessible.role: Accessible.Button; Accessible.name: "Open calendar, " + text
@@ -540,7 +541,7 @@ Item {
             id: clockHit
             width: scope.idleWidth + (quickActions.clockBoxWidth - scope.idleWidth) * heroClock.progress
             height: scope.idleHeight + (44 - scope.idleHeight) * heroClock.progress
-            x: scope.leftEdge ? heroClock.progress * (12 + quickActions.controlX("clock")) : parent.width - width - heroClock.progress * (12 + quickActions.clockBoxRight)
+            x: scope.centerEdge ? (parent.width - width) / 2 : scope.leftEdge ? heroClock.progress * (12 + quickActions.controlX("clock")) : parent.width - width - heroClock.progress * (12 + quickActions.clockBoxRight)
             y: scope.middleEdge ? (parent.height - height) / 2 : scope.topEdge ? heroClock.progress * 8 : parent.height - height - heroClock.progress * 8
             enabled: !scope.pinned
             hoverEnabled: true; cursorShape: Qt.PointingHandCursor
