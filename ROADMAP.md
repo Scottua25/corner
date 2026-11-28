@@ -11,13 +11,14 @@
 - The hybrid Google iCal/browser calendar is accepted and feature-complete for the initial release. User testing passed multiple subscriptions, agenda scrolling and navigation, recurrence, visibility and markers, browser event drafts, feed synchronization after event changes, offline recovery and persistence across reboot.
 - The user has live-tested screen positioning and selected the four corners as the intended scope; top-center and bottom-center are intentionally excluded. The initial release targets one monitor.
 - The user has accepted the settings refinements through `6205390`, reporting that the settings and controls appear to function as intended.
+- Both performance optimization rounds have passed the user's live testing and are complete for the initial release. The baseline and focused validation are in [PERFORMANCE_AUDIT.md](PERFORMANCE_AUDIT.md).
+- Installation now stages and validates managed release copies, records the previous bar, preserves external data, and supports rollback and confirmed data removal. Isolated lifecycle tests cover normal and failed updates, interruption, legacy migration and offline bar restoration; clean-system validation remains outstanding.
 
 ## Release priorities
 
-1. **Performance profiling and resource optimization.** Measure comparable idle and active CPU, memory, network requests and subprocess activity, with calendar enabled and disabled and cached data loaded. Verify that calendar helpers exit between operations. Optimize only after establishing a repeatable baseline.
-2. **Installation, update and rollback reliability.** Test installation and updates on suitable disposable setups, verify preservation of external preferences and private data, and exercise the documented rollback without uninstalling the existing Island installation. Observe the previously reported transient notification-service startup timeout during restart testing; it is not a confirmed Corner defect.
-3. **Final regression testing.** Verify the accepted settings and controls, four corners, calendar workflows, native panel navigation, tray menus, fullscreen, theme changes, disabled animations and global shortcuts. Use disposable calendar data for writes and do not modify personal events without permission. Google controls iCal feed update timing; unsupported `RANGE=THISANDFUTURE` and sub-daily recurrence rules continue to fail safely.
-4. **Public release preparation.** Review documentation, dependencies, attribution and licenses, security and credential handling, packaging and installation guidance, and the release checklist before publication.
+1. **Clean-system lifecycle verification.** Exercise installation, update, version rollback, bar restoration and removal on a disposable stock Omarchy 4.5 desktop, including no Island and missing optional calendar dependencies. Verify actual shell loading, watchdog behavior and credential-store cleanup; simulated tests do not prove live integration. Observe the previously reported transient notification-service startup timeout during restart testing; it is not a confirmed Corner defect.
+2. **Final regression testing.** Verify the accepted settings and controls, four corners, calendar workflows, native panel navigation, tray menus, fullscreen, theme changes, disabled animations and global shortcuts. Use disposable calendar data for writes and do not modify personal events without permission. Google controls iCal feed update timing; unsupported `RANGE=THISANDFUTURE` and sub-daily recurrence rules continue to fail safely.
+3. **Public release preparation.** Review documentation, dependencies, attribution and licenses, security and credential handling, packaging and installation guidance, and the release checklist before publication.
 
 ## Deferred
 
