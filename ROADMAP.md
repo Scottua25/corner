@@ -9,6 +9,7 @@
 - Google Calendar display uses private iCal feeds, with event creation delegated to the user's browser or existing web app. This requires neither OAuth registration nor a hosted service. Two private feeds have been tested; private addresses remain in Secret Service. A successful feed fetch does not establish that Google has published recent changes.
 - Live testing resolved the reported obsolete recurring-event discrepancy: Google retained the series in its feed, which Corner interpreted correctly. Deleting a historical occurrence with “This and following events” and refreshing the feed resolved it; see README troubleshooting.
 - The hybrid Google iCal/browser calendar is accepted and feature-complete for the initial release. User testing passed multiple subscriptions, agenda scrolling and navigation, recurrence, visibility and markers, browser event drafts, feed synchronization after event changes, offline recovery and persistence across reboot.
+- The user has live-tested screen positioning and selected the four corners as the intended scope; top-center and bottom-center are intentionally excluded. The initial release targets one monitor.
 
 ## Next: calendar integrity and live verification
 
@@ -18,7 +19,7 @@
 
 ## Later
 
-- Live-test all four screen positions with real pointer input, including transitions, indicator targets, workspace sidebars, panel bounds and theme borders. Complete supported settings only when the corresponding behavior exists: weather provider selection, dismissal preferences and finer control animations are not implemented; default writable calendar selection and remote account management remain experimental. Validate live text entry and control ordering.
+- Address the prioritized settings findings in [SETTINGS_AUDIT.md](SETTINGS_AUDIT.md) when functional work resumes. Complete supported settings only when the corresponding behavior exists: weather provider selection, dismissal preferences and finer control animations are not implemented; default writable calendar selection and remote account management remain experimental. Validate live text entry and control ordering.
 - Profile comparable idle CPU, memory, subprocess activity and network requests before and after optimization, with calendar enabled and disabled and cached data loaded. Ensure no calendar helper persists between operations; do not infer savings from incomparable historical samples.
-- Test native panel navigation, tray menus, fullscreen, theme changes, multiple monitors, disabled animations and physical global shortcuts. Some Hyprland shortcuts may produce no observed event for dismissal.
+- Test native panel navigation, tray menus, fullscreen, theme changes, disabled animations and physical global shortcuts. Some Hyprland shortcuts may produce no observed event for dismissal. Defer multi-monitor implementation and validation until suitable hardware is available; preserve architectural compatibility in the meantime.
 - Revisit deferred media, notifications and screenshot features only after the core is stable.
