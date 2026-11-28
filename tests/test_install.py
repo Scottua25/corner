@@ -3,27 +3,47 @@
 import json
 import os
 from pathlib import Path
-import signal
 import shutil
 import subprocess
 import tempfile
-import time
 import unittest
 
 REPO = Path(__file__).resolve().parents[1]
 
 class Lifecycle(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.home = Path(self.tmp.name)
+        # Fail closed: lifecycle scripts may delete checkout-relative files as
+        # well as HOME/XDG data, so every subprocess runs inside a mount and
+        # network namespace with only this temporary directory writable.
+        self.bwrap = shutil.which('bwrap')
+        if not self.bwrap:
+            self.fail('bubblewrap is required for isolated lifecycle tests')
+        for key in ('HOME', 'XDG_CONFIG_HOME', 'XDG_STATE_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_RUNTIME_DIR'):
+            value = os.environ.get(key)
+            if value and not (Path(value).resolve().is_relative_to('/home') or Path(value).resolve().is_relative_to('/run/user')):
+                self.fail('live environment is outside the sandbox masks: ' + key)
+        if not REPO.resolve().is_relative_to('/home'):
+            self.fail('live checkout is outside the sandbox masks')
+        self.tmp = tempfile.TemporaryDirectory(dir='/tmp')
+        self.home = Path(self.tmp.name).resolve()
         self.repo = self.home / 'checkout'
-        shutil.copytree(REPO, self.repo, ignore=shutil.ignore_patterns('.git', '__pycache__', 'shell-before-corner.json'))
+        self.repo.mkdir()
+        tracked = subprocess.check_output(['git', '-C', str(REPO), 'ls-files', '-z']).split(b'\0')
+        for raw in filter(None, tracked):
+            relative = Path(os.fsdecode(raw))
+            source = REPO / relative
+            if relative.is_absolute() or '..' in relative.parts or source.is_symlink() or not source.is_file() or not source.resolve().is_relative_to(REPO.resolve()):
+                self.fail('unsafe tracked source path')
+            destination = self.repo / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, destination)
         self.bin = self.home / 'bin'; self.bin.mkdir()
         self.omarchy = self.home / 'omarchy'; (self.omarchy / 'shell/Ui').mkdir(parents=True)
         (self.omarchy / 'shell/Ui/Panel.qml').write_text('// fake API')
         (self.omarchy / 'config/omarchy').mkdir(parents=True)
         (self.omarchy / 'config/omarchy/shell.json').write_text('{"version":1,"bar":{"position":"top"}}')
         self.stub('omarchy', 'printf "%s\\n" "${FAKE_VERSION:-4.5.0-3}"')
+        self.stub('omarchy-plugin-validate', 'exec /usr/share/omarchy/bin/omarchy-plugin-validate "$@"')
         self.stub('omarchy-shell', '''
 if [[ $1 == shell && $2 == rescanPlugins ]]; then
   if [[ ${FAIL_RESCAN:-0} == 1 ]]; then exit 1; fi
@@ -39,10 +59,12 @@ fi
 exit 1''')
         self.stub('systemctl', 'echo "$*" >>"$HOME/systemctl.log"; if [[ $* == *is-active* ]]; then exit 1; fi; exit 0')
         self.stub('secret-tool', 'exit "${FAIL_SECRET:-0}"')
-        self.env = dict(os.environ, HOME=str(self.home), XDG_CONFIG_HOME=str(self.home / '.config'),
+        self.env = dict(HOME=str(self.home), XDG_CONFIG_HOME=str(self.home / '.config'),
                         XDG_STATE_HOME=str(self.home / 'state'), XDG_DATA_HOME=str(self.home / 'data'),
                         XDG_CACHE_HOME=str(self.home / 'cache'), OMARCHY_PATH=str(self.omarchy),
-                        PATH=str(self.bin) + ':' + os.environ['PATH'])
+                        XDG_RUNTIME_DIR=str(self.home / 'runtime'), PATH=str(self.bin) + ':/usr/bin:/bin',
+                        LANG='C.UTF-8')
+        (self.home / 'runtime').mkdir()
         self.config = self.home / '.config/omarchy/shell.json'
         self.link = self.home / '.config/omarchy/plugins/corner.bar'
         self.user_data = self.home / '.config/omarchy-corner'
@@ -52,9 +74,14 @@ exit 1''')
     def tearDown(self): self.tmp.cleanup()
     def stub(self, name, body):
         f = self.bin / name; f.write_text('#!/usr/bin/env bash\nset -e\n' + body + '\n'); f.chmod(0o755)
+    def sandbox(self, *command):
+        return [self.bwrap, '--unshare-net', '--unshare-pid', '--ro-bind', '/', '/',
+                '--proc', '/proc', '--tmpfs', '/home', '--tmpfs', '/run/user',
+                '--bind', str(self.home), str(self.home), '--chdir', str(self.home),
+                '--', *map(str, command)]
     def run_script(self, name, *args, env=None, data=None, success=True):
         e = dict(self.env); e.update(env or {})
-        p = subprocess.run([str(self.repo / 'scripts' / name), *args], input=data, text=True,
+        p = subprocess.run(self.sandbox(self.repo / 'scripts' / name, *args), input=data, text=True,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=e, timeout=45)
         self.assertEqual(p.returncode == 0, success, p.stderr)
         return p
@@ -137,21 +164,23 @@ exit 1''')
 
     def test_interrupted_update_recovers(self):
         self.run_script('activate'); previous = self.link.resolve()
-        env = dict(self.env, HANG_RESCAN='1')
-        p = subprocess.Popen([str(self.repo / 'scripts/activate')], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-        try:
-            deadline = time.monotonic() + 20
-            while not (self.home / 'rescan-started').exists() and time.monotonic() < deadline: time.sleep(.1)
-            self.assertTrue((self.home / 'rescan-started').exists())
-            os.kill(p.pid, signal.SIGKILL); p.wait(timeout=3)
-            deadline = time.monotonic() + 10
-            while time.monotonic() < deadline:
-                if self.link.is_symlink() and self.link.resolve() == previous and self.bar() == 'corner.bar': break
-                time.sleep(.2)
-            self.assertEqual(self.link.resolve(), previous); self.assertEqual(self.bar(), 'corner.bar')
-        finally:
-            if p.poll() is None: p.kill(); p.wait()
-            try: os.killpg(p.pid, signal.SIGTERM)
-            except ProcessLookupError: pass
+        env = dict(self.env, HANG_RESCAN='1', EXPECTED_PREVIOUS=str(previous))
+        # Keep the namespace alive while the watchdog recovers the killed
+        # installer. Host processes and the real desktop remain inaccessible.
+        script = '''
+"$HOME/checkout/scripts/activate" >/dev/null 2>&1 & child=$!
+for i in {1..200}; do [[ -d "$HOME/rescan-started" ]] && break; sleep .1; done
+[[ -d "$HOME/rescan-started" ]] || exit 1
+kill -KILL "$child"; wait "$child" 2>/dev/null || true
+for i in {1..100}; do
+  [[ $(readlink -f "$HOME/.config/omarchy/plugins/corner.bar") == "$EXPECTED_PREVIOUS" ]] && exit 0
+  sleep .1
+done
+exit 1
+'''
+        result = subprocess.run(self.sandbox('/bin/bash', '-c', script), env=env,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=40)
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+        self.assertEqual(self.link.resolve(), previous); self.assertEqual(self.bar(), 'corner.bar')
 
 if __name__ == '__main__': unittest.main()

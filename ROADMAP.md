@@ -13,6 +13,7 @@
 - The user has accepted the settings refinements through `6205390`, reporting that the settings and controls appear to function as intended.
 - Both performance optimization rounds have passed the user's live testing and are complete for the initial release. The baseline and focused validation are in [PERFORMANCE_AUDIT.md](PERFORMANCE_AUDIT.md).
 - Installation now stages and validates managed release copies, records the previous bar, preserves external data, and supports rollback and confirmed data removal. Isolated lifecycle tests cover normal and failed updates, interruption, legacy migration and offline bar restoration; clean-system validation remains outstanding.
+- The current development machine's legacy rollback record is reconstructed from an older Island snapshot, not the verified original Corner backup. Its original bar selection cannot be proved; see HANDOFF before using it. A separate local recovery snapshot preserves the current installation and configuration without exporting keyring secrets.
 
 ## Release priorities
 
