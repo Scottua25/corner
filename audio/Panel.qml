@@ -163,12 +163,12 @@ Panel {
   // rerouted to another output, shows up as exactly that.
   // Defer the resolver: binding the PipeWire node can synchronously emit
   // sink changes while volumeSink is still being evaluated.
-  onSinkChanged: volumeSinkResolveTimer.restart()
-  onNodesChanged: volumeSinkResolveTimer.restart()
+  onSinkChanged: if (opened) volumeSinkResolveTimer.restart()
+  onNodesChanged: if (opened) { volumeSinkResolveTimer.restart(); availabilityDebounce.restart() }
 
   Connections {
     target: Pipewire.linkGroups
-    function onValuesChanged() { volumeSinkResolveTimer.restart() }
+    function onValuesChanged() { if (root.opened) volumeSinkResolveTimer.restart() }
   }
 
   property bool volumeSinkStale: false
@@ -178,6 +178,7 @@ Panel {
   property int volumeSinkRequest: -1
 
   function resolveVolumeSink() {
+    if (!opened) return
     volumeSinkGeneration++
     // A hardware output is its own volume sink, as omarchy-audio-output-sink
     // reports without looking further, so only a DSP sink needs the script.
@@ -199,7 +200,7 @@ Panel {
     path: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/easyeffects/db/easyeffectsrc"
     watchChanges: true
     printErrors: false
-    onFileChanged: volumeSinkResolveTimer.restart()
+    onFileChanged: if (root.opened) volumeSinkResolveTimer.restart()
   }
 
   readonly property real outputVolume: volumeSink && volumeSink.audio ? volumeSink.audio.volume : 0
@@ -375,12 +376,21 @@ Panel {
 
   onOpenedChanged: {
     if (opened) {
+      resolveVolumeSink()
       refreshDisplayAudioModels()
       focusSection = "output"
       selectedIndex = -1  // first keyboard cursor reveal starts on the output slider
       cursorActive = false
       Qt.callLater(resetScroll)
     } else {
+      availabilityDebounce.stop()
+      volumeSinkResolveTimer.stop()
+      audioModelRefreshTimer.stop()
+      sinkAvailabilityProc.running = false
+      sourceAvailabilityProc.running = false
+      volumeSinkGeneration++
+      volumeSinkStale = false
+      volumeSinkProc.running = false
       clearDisplayAudioModels()
     }
   }
@@ -663,9 +673,9 @@ Panel {
   }
 
 
-  PwObjectTracker { objects: root.candidateSinks }
-  PwObjectTracker { objects: root.candidateSources }
-  PwObjectTracker { objects: root.audioStreams }
+  PwObjectTracker { objects: root.opened ? root.candidateSinks : [] }
+  PwObjectTracker { objects: root.opened ? root.candidateSources : [] }
+  PwObjectTracker { objects: root.opened ? root.audioStreams : [] }
 
   PwNodePeakMonitor {
     id: inputPeakMonitor
@@ -678,7 +688,7 @@ Panel {
     command: ["omarchy-audio-sink-availability"]
     stdout: StdioCollector {
       waitForEnd: true
-      onStreamFinished: root.updateSinkAvailability(text)
+      onStreamFinished: if (root.opened) root.updateSinkAvailability(text)
     }
   }
 
@@ -687,7 +697,7 @@ Panel {
     command: ["omarchy-audio-sink-availability", "sources"]
     stdout: StdioCollector {
       waitForEnd: true
-      onStreamFinished: root.sourceAvailability = Model.parseSinkAvailability(text)
+      onStreamFinished: if (root.opened) root.sourceAvailability = Model.parseSinkAvailability(text)
     }
   }
 
@@ -701,35 +711,45 @@ Panel {
       }
     }
     onExited: {
-      if (!root.volumeSinkStale) return
+      if (!root.opened || !root.volumeSinkStale) return
       root.volumeSinkStale = false
       // Deferred: the process still reports running while it signals exit.
       Qt.callLater(root.resolveVolumeSink)
     }
   }
 
+  function refreshAvailability() {
+    if (!opened) return
+    if (!sinkAvailabilityProc.running) sinkAvailabilityProc.running = true
+    // Quickshell does not type some virtual sources. Ask the compatibility
+    // helper only when an untyped non-stream node might be such a source.
+    var needsSourceLookup = false
+    for (var i = 0; i < nodes.length; i++) {
+      var n = nodes[i]
+      if (n && !n.audio && !n.isSink && !n.isStream && n.name) { needsSourceLookup = true; break }
+    }
+    if (needsSourceLookup && !sourceAvailabilityProc.running) sourceAvailabilityProc.running = true
+  }
+
   Timer {
-    interval: 5000
+    interval: 15000
     running: root.opened
     repeat: true
     triggeredOnStart: true
-    onTriggered: {
-      if (!sinkAvailabilityProc.running) sinkAvailabilityProc.running = true
-      if (!sourceAvailabilityProc.running) sourceAvailabilityProc.running = true
-    }
+    onTriggered: root.refreshAvailability()
   }
 
-  // Runs whether or not the panel is open: the bar shows and scrolls the output
-  // volume too, so an unresolved sink there would read and change the virtual
-  // tuning sink instead of the speakers. Streams starting and stopping also
-  // change the graph, so a burst of changes resolves once.
+  // Debounce graph churn; the periodic fallback catches port availability
+  // changes which do not produce a PipeWire node-list notification.
+  Timer { id: availabilityDebounce; interval: 500; onTriggered: root.refreshAvailability() }
+
+  // Only this panel uses the resolved physical sink; the dashboard tracks its
+  // own native default sink. Coalesce graph changes while this view is open.
   Timer {
     id: volumeSinkResolveTimer
     interval: 500
     onTriggered: root.resolveVolumeSink()
   }
-
-  Component.onCompleted: root.resolveVolumeSink()
 
   Timer {
     id: audioModelRefreshTimer
