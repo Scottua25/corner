@@ -40,6 +40,8 @@ User preferences are outside the repository at `${XDG_CONFIG_HOME:-~/.config}/om
 
 Calendar account setup is in the separate Accounts category. Google iCal is supported; CalDAV and iCloud are experimental. Hiding a calendar changes its presentation, not whether it is fetched. Individual caffeine, DND and mute indicators can be enabled independently. A failed preferences write is shown as unsaved with retry and reload controls. Recovery from a malformed settings file first copies it to a timestamped backup alongside the settings file. Resetting preferences leaves calendar accounts, credentials and cached data intact.
 
+The user has live-tested the settings refinements through `6205390` and reports that the settings and controls function as intended. The next development priorities are performance profiling, installation/update/rollback reliability, final regression testing and public-release preparation. Multi-monitor support remains deferred.
+
 ## Troubleshooting
 
 ### Obsolete recurring Google Calendar events

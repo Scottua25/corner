@@ -21,6 +21,7 @@ __pycache__/
 *.key
 **/google-auth.json
 **/settings.json
+**/settings.invalid.*.json
 **/token*.json
 **/calendar*.sqlite*
 **/calendars.json

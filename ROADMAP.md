@@ -10,16 +10,17 @@
 - Live testing resolved the reported obsolete recurring-event discrepancy: Google retained the series in its feed, which Corner interpreted correctly. Deleting a historical occurrence with “This and following events” and refreshing the feed resolved it; see README troubleshooting.
 - The hybrid Google iCal/browser calendar is accepted and feature-complete for the initial release. User testing passed multiple subscriptions, agenda scrolling and navigation, recurrence, visibility and markers, browser event drafts, feed synchronization after event changes, offline recovery and persistence across reboot.
 - The user has live-tested screen positioning and selected the four corners as the intended scope; top-center and bottom-center are intentionally excluded. The initial release targets one monitor.
+- The user has accepted the settings refinements through `6205390`, reporting that the settings and controls appear to function as intended.
 
-## Next: calendar integrity and live verification
+## Release priorities
 
-- Continue regression testing calendar behavior when changing it; Google controls feed update timing. The user acceptance tests for the existing Google workflow have passed.
-- Expand recurrence support only with focused tests: `RANGE=THISANDFUTURE` and sub-daily rules currently fail safely, preserving the last complete cache. Continue testing modified and cancelled occurrences, time zones and feed reconciliation.
-- Validate iCloud and CalDAV with disposable accounts, review credential migration and removal failure behavior, and implement native local/CalDAV event editing only after the read-only and browser flows are stable. Legacy Google OAuth code is isolated and not part of the intended product path.
+1. **Performance profiling and resource optimization.** Measure comparable idle and active CPU, memory, network requests and subprocess activity, with calendar enabled and disabled and cached data loaded. Verify that calendar helpers exit between operations. Optimize only after establishing a repeatable baseline.
+2. **Installation, update and rollback reliability.** Test installation and updates on suitable disposable setups, verify preservation of external preferences and private data, and exercise the documented rollback without uninstalling the existing Island installation. Observe the previously reported transient notification-service startup timeout during restart testing; it is not a confirmed Corner defect.
+3. **Final regression testing.** Verify the accepted settings and controls, four corners, calendar workflows, native panel navigation, tray menus, fullscreen, theme changes, disabled animations and global shortcuts. Use disposable calendar data for writes and do not modify personal events without permission. Google controls iCal feed update timing; unsupported `RANGE=THISANDFUTURE` and sub-daily recurrence rules continue to fail safely.
+4. **Public release preparation.** Review documentation, dependencies, attribution and licenses, security and credential handling, packaging and installation guidance, and the release checklist before publication.
 
-## Later
+## Deferred
 
-- Live-test the revised settings interface, including keyboard access, validation and recovery messages, account form retention, subscription renaming and color choices, independent indicators, and synchronized weather location editing. The previous [settings audit](SETTINGS_AUDIT.md) is retained as historical context. Weather provider selection, dismissal preferences and finer control animations remain deferred; writable-calendar event editing and CalDAV/iCloud need further work.
-- Profile comparable idle CPU, memory, subprocess activity and network requests before and after optimization, with calendar enabled and disabled and cached data loaded. Ensure no calendar helper persists between operations; do not infer savings from incomparable historical samples.
-- Test native panel navigation, tray menus, fullscreen, theme changes, disabled animations and physical global shortcuts. Some Hyprland shortcuts may produce no observed event for dismissal. Defer multi-monitor implementation and validation until suitable hardware is available; preserve architectural compatibility in the meantime.
-- Revisit deferred media, notifications and screenshot features only after the core is stable.
+- Multi-monitor support awaits suitable hardware and live testing; retain architectural compatibility without advertising unverified behavior.
+- iCloud and CalDAV remain experimental; validate with disposable accounts before expanding support. Native local/CalDAV event editing remains future work. Direct Google OAuth is not the product path.
+- Weather provider selection, configurable panel dismissal, finer control animations and deferred media, notification and screenshot features are outside the current release priorities.
