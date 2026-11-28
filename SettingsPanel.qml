@@ -110,20 +110,20 @@ Item {
         Column {
           width: parent.width; spacing: 8; visible: root.category === "Appearance"
           Label { text: "Screen position"; font.bold: true }
-          Grid { columns: 3; spacing: 6
-            Repeater { model: ["Top left", "Top center", "Top right", "Bottom left", "Bottom center", "Bottom right"]
+          Grid { columns: 2; spacing: 6
+            Repeater { model: ["top-left", "top-right", "middle-left", "middle-right", "bottom-left", "bottom-right"]
               Rectangle {
                 required property int index; required property string modelData
-                width: 100; height: 54; radius: 7; color: index === 5 ? Qt.alpha(root.accent, 0.3) : Qt.alpha(root.ink, 0.06); opacity: index === 5 ? 1 : 0.45
+                width: 100; height: 54; radius: 7; color: root.preferences.position === modelData ? Qt.alpha(root.accent, 0.3) : Qt.alpha(root.ink, 0.06)
                 Rectangle { x: 35; y: 5; width: 30; height: 19; radius: 2; color: "transparent"; border.width: 1; border.color: root.ink
-                  Rectangle { width: 5; height: 5; radius: 1; color: root.accent; x: index % 3 === 0 ? 1 : index % 3 === 1 ? (parent.width - width) / 2 : parent.width - width - 1; y: index < 3 ? 1 : parent.height - height - 1 }
+                  Rectangle { width: 5; height: 5; radius: 1; color: root.accent; x: index % 2 === 0 ? 1 : parent.width - width - 1; y: index < 2 ? 1 : index < 4 ? (parent.height - height) / 2 : parent.height - height - 1 }
                 }
-                Label { anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom; anchors.bottomMargin: 6; text: modelData; font.pixelSize: 10 }
-                Accessible.role: Accessible.Button; Accessible.name: modelData + (index === 5 ? ", selected" : ", unavailable")
+                Label { anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom; anchors.bottomMargin: 6; text: modelData.replace("-", " "); font.pixelSize: 10 }
+                MouseArea { anchors.fill: parent; onClicked: root.change("", "position", modelData) }
+                Accessible.role: Accessible.Button; Accessible.name: modelData + (root.preferences.position === modelData ? ", selected" : "")
               }
             }
           }
-          Note { text: "Bottom right is available. Other positions are not implemented yet." }
           Choice { label: "Clock"; values: ["h:mm AP", "HH:mm"]; labels: ["12-hour", "24-hour"]; current: root.preferences.clockFormat; onChanged: value => root.change("", "clockFormat", value) }
           Choice { label: "Date preset"; values: ["ddd, MMM d", "dddd, MMMM d", "yyyy-MM-dd", "M/d/yyyy"]; labels: ["Short", "Long", "ISO", "Numeric"]; current: root.preferences.dateFormat; onChanged: value => root.change("", "dateFormat", value) }
           Input { label: "Custom Qt date format"; value: root.preferences.dateFormat; onSubmitted: value => { if (value.trim()) root.change("", "dateFormat", value) } }
