@@ -201,6 +201,8 @@ Item {
         }
         Column {
           width: parent.width; spacing: 8; visible: root.category === "Weather"
+          Toggle { label: "Weather updates"; checked: root.preferences.weatherEnabled; onChanged: value => root.change("weather", "enabled", value) }
+          Note { text: "When disabled, cached weather remains available; no weather requests are made." }
           Input { label: "Location (blank uses automatic location)"; limit: 160; value: root.preferences.weatherLocation; onSubmitted: value => root.change("weather", "location", value) }
           Choice { label: "Units"; values: ["system", "metric", "imperial"]; labels: ["System", "Metric", "Imperial"]; current: root.preferences.weatherUnits; onChanged: value => root.change("weather", "units", value) }
           Choice { label: "Refresh interval"; values: [5,10,15,30,60,120]; labels: ["5 min","10 min","15 min","30 min","60 min","120 min"]; current: root.preferences.weatherRefreshMinutes; onChanged: value => root.change("weather", "refreshMinutes", value) }

@@ -55,7 +55,7 @@ Item {
     if (!settingsValid) return
     let next = JSON.parse(JSON.stringify(rawSettings))
     for (let key of ["position", "clockFormat", "dateFormat", "animations", "animationDuration", "hoverEnabled", "hoverExitDelay", "confirmPower"]) delete next[key]
-    let keys = { workspace: ["count", "orientation", "mode", "sidebarPosition"], controls: ["order", "hidden", "showWeather", "showCalendar"], calendar: ["enabled", "syncMinutes", "weekStart", "showUpcoming", "hiddenCalendars"], weather: ["location", "units", "refreshMinutes"], indicators: ["persistent", "contextual", "caffeine", "dnd", "mute"] }
+    let keys = { workspace: ["count", "orientation", "mode", "sidebarPosition"], controls: ["order", "hidden", "showWeather", "showCalendar"], calendar: ["enabled", "syncMinutes", "weekStart", "showUpcoming", "hiddenCalendars"], weather: ["enabled", "location", "units", "refreshMinutes"], indicators: ["persistent", "contextual", "caffeine", "dnd", "mute"] }
     for (let group in keys) if (next[group] && typeof next[group] === "object" && !Array.isArray(next[group])) for (let key of keys[group]) delete next[group][key]
     if (JSON.stringify(next) === JSON.stringify(rawSettings)) return
     rawSettings = next; preferences = Settings.normalize(next); settingsDirty = true; if (!settingsConflict) settingsSave.restart()
@@ -130,7 +130,7 @@ Item {
     function session(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].openSession() } }
     function settings(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "settings" } }
     function close(): void { for (let s of root.scopes) { s.closeAll() } }
-    function status(): string { return JSON.stringify({ screens: root.scopes.length, open: root.scopes.length ? root.scopes[0].pinned : false, weatherUpdated: root.scopes.length ? root.scopes[0].weather.updatedAt : 0, weatherFetching: root.scopes.length ? root.scopes[0].weather.fetching : false, view: root.scopes.length ? root.scopes[0].view : "", calendarEnabled: calendarBackend.enabled, calendarSyncing: calendarBackend.syncing, calendarLastSynced: calendarBackend.lastSynced, calendarDays: Object.keys(calendarBackend.eventsByDate).length, calendarUpcoming: !!calendarBackend.upcoming, calendarFailed: calendarBackend.failed, wifi: Networking.wifiEnabled, idleAvailable: !!root.idle, notificationsAvailable: !!root.notifications, sinkAvailable: !!root.sink, batteryAvailable: !!root.battery }) }
+    function status(): string { return JSON.stringify({ screens: root.scopes.length, open: root.scopes.length ? root.scopes[0].pinned : false, weatherEnabled: root.preferences.weatherEnabled, weatherUpdated: root.scopes.length ? root.scopes[0].weather.updatedAt : 0, weatherFetching: root.scopes.length ? root.scopes[0].weather.fetching : false, view: root.scopes.length ? root.scopes[0].view : "", calendarEnabled: calendarBackend.enabled, calendarSyncing: calendarBackend.syncing, calendarLastSynced: calendarBackend.lastSynced, calendarDays: Object.keys(calendarBackend.eventsByDate).length, calendarUpcoming: !!calendarBackend.upcoming, calendarFailed: calendarBackend.failed, wifi: Networking.wifiEnabled, idleAvailable: !!root.idle, notificationsAvailable: !!root.notifications, sinkAvailable: !!root.sink, batteryAvailable: !!root.battery }) }
   }
   SystemClock { id: clock; precision: SystemClock.Minutes }
   CalendarPanel.Backend { id: calendarBackend; enabled: root.preferences.calendarEnabled; syncMinutes: root.preferences.calendarSyncMinutes; hiddenCalendars: root.preferences.calendarHidden; clockFormat: root.preferences.clockFormat; dateFormat: root.preferences.dateFormat; now: clock.date }
@@ -362,7 +362,7 @@ Item {
                   Text { width: parent.width; text: weatherView.todayRange; textFormat: Text.PlainText; color: Qt.alpha(root.ink, 0.7); font.pixelSize: 10; elide: Text.ElideRight }
                 }
                 Text { anchors.left: parent.left; anchors.leftMargin: 12; anchors.bottom: parent.bottom; anchors.bottomMargin: 6; text: weatherView.updatedLabel; textFormat: Text.PlainText; color: Qt.alpha(root.ink, 0.55); font.pixelSize: 9 }
-                Text { id: refreshIcon; anchors.right: parent.right; anchors.rightMargin: 10; anchors.top: parent.top; anchors.topMargin: 7; text: "󰑐"; textFormat: Text.PlainText; color: root.ink; font.family: Commons.Style.font.family; font.pixelSize: 15
+                Text { id: refreshIcon; visible: root.preferences.weatherEnabled; anchors.right: parent.right; anchors.rightMargin: 10; anchors.top: parent.top; anchors.topMargin: 7; text: "󰑐"; textFormat: Text.PlainText; color: root.ink; font.family: Commons.Style.font.family; font.pixelSize: 15
                   RotationAnimation on rotation { running: weatherView.fetching && Commons.Style.duration(1000) > 0; loops: Animation.Infinite; from: 0; to: 360; duration: 1000 }
                   MouseArea { anchors.fill: parent; anchors.margins: -5; onClicked: weatherView.refresh() }
                   Accessible.role: Accessible.Button; Accessible.name: "Refresh weather"
@@ -475,6 +475,8 @@ Item {
             MiniButton { label: "‹"; tip: "Back to dashboard"; onClicked: scope.view = "dashboard" }
             WeatherPanel.Panel {
               id: weatherView; width: parent.width; height: parent.height - 44; bar: networkBar
+              weatherEnabled: root.preferences.weatherEnabled
+              displayActive: scope.pinned && (scope.view === "weather" || (scope.view === "dashboard" && root.preferences.showWeather))
               viewActive: scope.pinned && scope.view === "weather"
               cornerLocation: root.preferences.weatherLocation
               onCornerLocationRequested: value => root.updateSetting("weather", "location", value)

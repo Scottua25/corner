@@ -23,6 +23,11 @@ assert.strictEqual(context.normalize({position: 'middle-right'}).position, 'bott
 assert.strictEqual(context.normalize({position: 'unknown'}).position, 'bottom-right');
 assert.strictEqual(context.valid('weather', 'refreshMinutes', 4), false);
 assert.strictEqual(context.valid('weather', 'refreshMinutes', 30), true);
+assert.strictEqual(context.valid('weather', 'enabled', false), true);
+assert.strictEqual(context.valid('weather', 'enabled', 'false'), false);
+assert.strictEqual(context.normalize({}).weatherEnabled, true);
+assert.strictEqual(context.normalize({weather: {enabled: false}, controls: {showWeather: true}}).weatherEnabled, false);
+assert.strictEqual(context.normalize({weather: {enabled: true}, controls: {showWeather: false}}).weatherEnabled, true);
 assert.strictEqual(context.valid('', 'hoverEnabled', 'false'), false);
 assert.strictEqual(context.valid('', 'dateFormat', ''), false);
 assert.strictEqual(context.valid('', 'dateFormat', 'dddd, MMMM d'), true);

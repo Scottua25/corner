@@ -12,6 +12,8 @@ Panel {
   ipcTarget: ""
   readonly property real preferredContentHeight: keyCatcher.implicitHeight
   property bool viewActive: false
+  property bool weatherEnabled: true
+  property bool displayActive: false
   property string cornerLocation: ""
   property string cornerClockFormat: "h:mm AP"
   readonly property string cacheKey: cornerLocation
@@ -23,8 +25,18 @@ Panel {
   property double nowMs: Date.now()
   readonly property bool fetching: forecastProc.running || dailyForecastProc.running || locationProc.running
   readonly property bool stale: updatedAt > 0 && (lastFailure || nowMs - updatedAt >= refreshMinutes * 60000)
-  readonly property string updatedLabel: updatedAt ? (stale ? "Stale · " : "Updated ") + Qt.formatTime(new Date(updatedAt), cornerClockFormat) : "Not updated"
-  Timer { interval: 60000; repeat: true; running: true; onTriggered: root.nowMs = Date.now() }
+  readonly property string updatedLabel: !weatherEnabled ? "Updates disabled" : updatedAt ? (stale ? "Stale · " : "Updated ") + Qt.formatTime(new Date(updatedAt), cornerClockFormat) : "Not updated"
+  Timer { interval: 60000; repeat: true; running: root.weatherEnabled && root.displayActive; onTriggered: root.nowMs = Date.now() }
+  onDisplayActiveChanged: if (displayActive) nowMs = Date.now()
+  onWeatherEnabledChanged: {
+    if (weatherEnabled) startupRefresh.restart()
+    else {
+      startupRefresh.stop(); refreshTimer.stop(); forecastRetryTimer.stop(); dailyForecastRetryTimer.stop(); geocodeDebounce.stop()
+      forecastProc.running = false; dailyForecastProc.running = false; locationProc.running = false; geocodeProc.running = false
+      detectingLocation = false
+      if (editingLocation) cancelEditingLocation()
+    }
+  }
   Process { id: cacheDirectory; command: ["mkdir", "-p", root.cacheDir]; running: true; onExited: cacheFile.reload() }
   readonly property string cacheDir: (Quickshell.env("XDG_CACHE_HOME") || Quickshell.env("HOME") + "/.cache") + "/omarchy-corner"
   FileView {
@@ -48,12 +60,12 @@ Panel {
   }
   function acceptWeather() {
     updatedAt = Date.now(); nowMs = updatedAt; lastFailure = false
-    saveCache(); nextRefreshDelay = refreshMinutes * 60000; refreshTimer.restart()
+    saveCache(); nextRefreshDelay = refreshMinutes * 60000; if (weatherEnabled) refreshTimer.restart()
   }
   function invalidateCache() { report = null; dailyForecastReport = null; updatedAt = 0; lastFailure = false; if (cacheFile) cacheFile.reload() }
-  onCacheKeyChanged: { invalidateCache(); startupRefresh.restart() }
-  onCacheProviderChanged: { invalidateCache(); startupRefresh.restart() }
-  onRefreshMinutesChanged: startupRefresh.restart()
+  onCacheKeyChanged: { invalidateCache(); if (weatherEnabled) startupRefresh.restart() }
+  onCacheProviderChanged: { invalidateCache(); if (weatherEnabled) startupRefresh.restart() }
+  onRefreshMinutesChanged: if (weatherEnabled) startupRefresh.restart()
   signal cornerLocationRequested(string value)
   function applyLocation() { configuredLocationState = {name: cornerLocation, latitude: null, longitude: null} }
   onCornerLocationChanged: applyLocation()
@@ -76,13 +88,13 @@ Panel {
     openedFromHotkey = false
     setCenterHoverRevealSuppressed(false)
     root.controller.show()
-    root.refresh()
+    if (weatherEnabled && (!updatedAt || Date.now() - updatedAt >= refreshMinutes * 60000)) startupRefresh.restart()
   }
 
   function openFromHotkey() {
     openedFromHotkey = true
     root.controller.show()
-    root.refresh()
+    if (weatherEnabled && (!updatedAt || Date.now() - updatedAt >= refreshMinutes * 60000)) startupRefresh.restart()
     // Set after showing, not before: showing hands the popout coordinator
     // over, which closes whichever panel was open, and that close clears the
     // shared flag. Deferring means the panel taking over always wins, while
@@ -148,7 +160,7 @@ Panel {
     dailyForecastRetries = 0
     forecastProc.running = false
     dailyForecastProc.running = false
-    startupRefresh.restart()
+    if (weatherEnabled) startupRefresh.restart()
   }
 
   property int forecastRetries: 0
@@ -195,7 +207,7 @@ Panel {
   }
 
   function refresh() {
-    if (fetching) return
+    if (!weatherEnabled || fetching) return
     forecastRetryTimer.stop(); dailyForecastRetryTimer.stop()
     // Each full refresh cycle gets a fresh retry budget, so an earlier
     // exhausted round (e.g. waking with the network still down) doesn't
@@ -214,13 +226,13 @@ Panel {
   }
 
   function detectLocation() {
-    if (locationProc.running) return
+    if (!weatherEnabled || locationProc.running) return
     detectingLocation = true
     locationProc.running = true
   }
 
   function refreshDailyForecast(sourceReport) {
-    if (dailyForecastProc.running) return
+    if (!weatherEnabled || dailyForecastProc.running) return
 
     var lat = parseFloat(String(root.locationState.latitude))
     var lon = parseFloat(String(root.locationState.longitude))
@@ -252,6 +264,7 @@ Panel {
   }
 
   function startEditingLocation() {
+    if (!weatherEnabled) return
     editingLocation = true
     savingLocation = false
     savingLocationQueryStarted = false
@@ -325,6 +338,7 @@ Panel {
   // Debounced geocoding. Only one curl runs at a time; if the query moved on
   // while a fetch was in flight, the latest query is fetched right after.
   function requestGeocode() {
+    if (!weatherEnabled) return
     var locationField = root.locationInput()
     var query = locationField ? locationField.text.trim() : ""
     if (query.length < 2) {
@@ -336,6 +350,7 @@ Panel {
   }
 
   function startGeocode() {
+    if (!weatherEnabled) return
     geocodeActiveQuery = geocodePendingQuery
     geocodeProc.command = ["curl", "-fsS", "--max-time", "5",
       "https://geocoding-api.open-meteo.com/v1/search?name=" + encodeURIComponent(geocodeActiveQuery) + "&count=5&language=en&format=json"]
@@ -400,6 +415,7 @@ Panel {
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
+        if (!root.weatherEnabled) return
         var raw = String(text || "").trim()
         if (!raw) {
           root.scheduleForecastRetry()
@@ -430,6 +446,7 @@ Panel {
   // wttr.in can be slow or flaky, especially for a location it hasn't
   // cached yet. Retry a few times before leaving it to the refresh timer.
   function scheduleForecastRetry() {
+    if (!weatherEnabled) return
     lastFailure = true; nowMs = Date.now()
     if (forecastRetries >= 3) return
     forecastRetries++
@@ -439,13 +456,14 @@ Panel {
   Timer {
     id: forecastRetryTimer
     interval: Math.min(600000, 60000 * Math.pow(2, Math.max(0, root.forecastRetries - 1)))
-    onTriggered: if (!forecastProc.running) forecastProc.running = true
+    onTriggered: if (root.weatherEnabled && !forecastProc.running) forecastProc.running = true
   }
 
   // With configured coordinates this fetch is the only thing that updates the
   // bar icon, so a dropped response (e.g. waking before the network is back)
   // must retry rather than wait out the refresh timer with a stale icon.
   function scheduleDailyForecastRetry() {
+    if (!weatherEnabled) return
     lastFailure = true; nowMs = Date.now()
     if (dailyForecastRetries >= 3) return
     dailyForecastRetries++
@@ -463,6 +481,7 @@ Panel {
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
+        if (!root.weatherEnabled) return
         var raw = String(text || "").trim()
         if (!raw) {
           root.scheduleDailyForecastRetry()
@@ -511,6 +530,7 @@ Panel {
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
+        if (!root.weatherEnabled) return
         root.detectingLocation = false
         var detected = Model.parseLocationFile(text)
         var query = Model.wttrLocationQuery(detected.name, detected.latitude, detected.longitude)
@@ -526,8 +546,9 @@ Panel {
   }
 
   Timer {
-    id: startupRefresh; interval: 1500; running: true
+    id: startupRefresh; interval: 1500; running: root.weatherEnabled
     onTriggered: {
+      if (!root.weatherEnabled) return
       if (root.updatedAt && Date.now() - root.updatedAt < root.refreshMinutes * 60000) { root.nextRefreshDelay = Math.max(1000, root.refreshMinutes * 60000 - (Date.now() - root.updatedAt)); refreshTimer.restart() }
       else if (root.autoLocation && !root.detectedLocationState.name) root.detectLocation()
       else root.refresh()
