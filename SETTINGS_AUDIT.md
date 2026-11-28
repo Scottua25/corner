@@ -1,5 +1,7 @@
 # Settings audit
 
+**Historical audit:** the approved changes were implemented after this review. See [HANDOFF.md](HANDOFF.md) for the current implementation, validation and remaining live-testing work. The findings below describe the earlier state and are retained for context.
+
 Reviewed the configuration model and QML bindings at `fb77e3e`. This is a source review and a summary of the user's reported calendar and positioning acceptance, not a new end-to-end test of every control. No settings or runtime behavior were changed for the audit.
 
 ## Working controls

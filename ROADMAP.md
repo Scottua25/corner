@@ -19,7 +19,7 @@
 
 ## Later
 
-- Address the prioritized settings findings in [SETTINGS_AUDIT.md](SETTINGS_AUDIT.md) when functional work resumes. Complete supported settings only when the corresponding behavior exists: weather provider selection, dismissal preferences and finer control animations are not implemented; default writable calendar selection and remote account management remain experimental. Validate live text entry and control ordering.
+- Live-test the revised settings interface, including keyboard access, validation and recovery messages, account form retention, subscription renaming and color choices, independent indicators, and synchronized weather location editing. The previous [settings audit](SETTINGS_AUDIT.md) is retained as historical context. Weather provider selection, dismissal preferences and finer control animations remain deferred; writable-calendar event editing and CalDAV/iCloud need further work.
 - Profile comparable idle CPU, memory, subprocess activity and network requests before and after optimization, with calendar enabled and disabled and cached data loaded. Ensure no calendar helper persists between operations; do not infer savings from incomparable historical samples.
 - Test native panel navigation, tray menus, fullscreen, theme changes, disabled animations and physical global shortcuts. Some Hyprland shortcuts may produce no observed event for dismissal. Defer multi-monitor implementation and validation until suitable hardware is available; preserve architectural compatibility in the meantime.
 - Revisit deferred media, notifications and screenshot features only after the core is stable.
