@@ -18,8 +18,10 @@ Panel {
   // manageIpc: false so this panel can own the single IpcHandler the target
   // permits — needed for the togglePercentage method below.
   manageIpc: false
-  property var batteryInfo: ({})
-  property var systemInfo: ({})
+  property var rawTelemetry: ({})
+  readonly property var batteryInfo: Model.telemetry(rawTelemetry)
+  property bool fullTelemetryPending: false
+  property bool requestFull: false
   property var profiles: []
   readonly property string activeProfile: PowerProfiles.profile === PowerProfile.PowerSaver ? "power-saver" : PowerProfiles.profile === PowerProfile.Performance ? "performance" : "balanced"
   property int profileIndex: 0
@@ -53,32 +55,28 @@ Panel {
 
   function batteryIcon() {
     var device = UPower.displayDevice
-    return Model.batteryIcon(device, root.discharging, upowerStates())
+    return Model.batteryIcon(device, UPower.onBattery, upowerStates(), batteryInfo)
   }
 
   function modeLabel() {
     var device = UPower.displayDevice
-    return Model.modeLabel(device, root.discharging, upowerStates(), Commons.I18n.t)
+    return Model.modeLabel(device, UPower.onBattery, upowerStates(), batteryInfo)
   }
 
   function profileIcon(name) {
     return Model.profileIcon(name)
   }
 
-  readonly property bool fullyCharged: {
-    var device = UPower.displayDevice
-    return device && device.isPresent && device.state === UPowerDeviceState.FullyCharged && !root.chargeThresholdActive
-  }
+  readonly property string powerState: Model.batteryState(UPower.displayDevice, UPower.onBattery, upowerStates(), batteryInfo)
+  readonly property bool fullyCharged: powerState === "full"
   readonly property bool discharging: {
     var device = UPower.displayDevice
     return !!(device && device.isPresent && UPower.onBattery)
   }
-  readonly property bool chargeThresholdActive: {
-    var device = UPower.displayDevice
-    return Model.chargeThresholdActive(device, root.discharging, upowerStates())
-  }
-  readonly property bool batteryFull: fullyCharged || (!root.discharging && batteryFraction >= 1)
+  readonly property bool chargeThresholdActive: powerState === "holding"
+  readonly property bool batteryFull: fullyCharged
   readonly property bool batteryFlowIdle: batteryFull || chargeThresholdActive
+  readonly property real timeRemaining: !batteryPresent ? 0 : powerState === "charging" ? UPower.displayDevice.timeToFull : powerState === "discharging" ? UPower.displayDevice.timeToEmpty : 0
 
   // 0..1 charge level, used by the visual progress bar.
   readonly property real batteryFraction: {
@@ -86,10 +84,7 @@ Panel {
     return Model.batteryFraction(d)
   }
 
-  readonly property bool charging: {
-    var d = UPower.displayDevice
-    return d && d.isPresent && !UPower.onBattery && !root.batteryFlowIdle
-  }
+  readonly property bool charging: powerState === "charging"
 
   readonly property color batteryFillColor: {
     return root.bar ? root.bar.foreground : Commons.Color.foreground
@@ -128,7 +123,7 @@ Panel {
     if (discharging) return onBatteryPhrases
     return []
   }
-  readonly property bool rotatingPhrases: activePhrases.length > 0
+  readonly property bool rotatingPhrases: false
 
   // The battery script's readings in the current language's digits; the
   // time field already comes translated, so it is shown as it arrives.
@@ -137,26 +132,31 @@ Panel {
   }
 
   readonly property string heroStatusText: {
-    if (fullyCharged) return Commons.I18n.t("power.fullyCharged")
-    if (rotatingPhrases) return activePhrases[phraseIndex % activePhrases.length]
     return modeLabel()
   }
 
-  function refresh() {
+  function refresh(full) {
     if (!opened || !batteryPresent) return
-
-    if (!batteryProc.running) batteryProc.running = true
-    if (!systemProc.running) systemProc.running = true
+    if (batteryProc.running) { if (full) fullTelemetryPending = true; return }
+    requestFull = !!full
+    batteryProc.command = ["/bin/sh", decodeURIComponent(String(Qt.resolvedUrl("telemetry.sh")).replace(/^file:\/\//, "")), full ? "all" : "dynamic"]
+    batteryProc.running = true
   }
 
-  function updateKeyValue(raw, targetName) {
+  function updateTelemetry(raw) {
+    if (!opened) return
     var next = Model.parseKeyValue(raw)
-    // Keep last known good data if a refresh briefly returns nothing — happens
-    // around AC plug/unplug events. Avoids the section collapsing mid-transition.
-    if (Object.keys(next).length === 0) return
-    if (targetName === "battery") batteryInfo = next
-    else systemInfo = next
+    if (!next.device) { rawTelemetry = ({}); return }
+    if (requestFull) rawTelemetry = next
+    else if (rawTelemetry.device !== next.device) { rawTelemetry = next; fullTelemetryPending = true }
+    else {
+      var merged = Object.assign({}, rawTelemetry)
+      for (var key of ["status", "capacity", "voltage_now", "current_now", "power_now", "charge_now", "energy_now", "charge_control_start_threshold", "charge_control_end_threshold"]) delete merged[key]
+      rawTelemetry = Object.assign(merged, next)
+    }
   }
+  function value(n, unit, decimals) { return n === null || n === undefined ? "—" : Commons.I18n.formatNumber(n, decimals) + (unit ? " " + unit : "") }
+  function duration(seconds) { var m = Math.ceil(seconds / 60); return m >= 60 ? Math.floor(m / 60) + "h " + (m % 60) + "m" : m + "m" }
 
   function updateProfiles(raw) {
     var parsed = Model.parseProfiles(raw, profileIndex)
@@ -193,7 +193,8 @@ Panel {
         return
       }
 
-      refresh()
+      rawTelemetry = ({})
+      refresh(true)
       if (!profilesProc.running) profilesProc.running = true
       var idx = profiles.indexOf(activeProfile)
       profileIndex = idx >= 0 ? idx : 0
@@ -201,7 +202,7 @@ Panel {
     } else {
       batteryProc.running = false
       profilesProc.running = false
-      systemProc.running = false
+      fullTelemetryPending = false
     }
   }
 
@@ -211,8 +212,8 @@ Panel {
 
   Process {
     id: batteryProc
-    command: ["omarchy-battery-status", "--shell"]
-    stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.updateKeyValue(text, "battery") }
+    stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.updateTelemetry(text) }
+    onExited: if (root.opened && root.fullTelemetryPending) { root.fullTelemetryPending = false; Qt.callLater(function() { root.refresh(true) }) }
   }
 
   Process {
@@ -222,17 +223,11 @@ Panel {
   }
 
   Process {
-    id: systemProc
-    command: ["omarchy-system-stats"]
-    stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.updateKeyValue(text, "system") }
-  }
-
-  Process {
     id: actionProc
-    onExited: root.refresh()
+    onExited: root.refresh(true)
   }
 
-  Timer { interval: 5000; running: root.opened; repeat: true; onTriggered: root.refresh() }
+  Timer { interval: 5000; running: root.opened; repeat: true; onTriggered: root.refresh(false) }
 
   // Rotate the status phrase while the panel is open and we're in a
   // rotating state (charging or on battery). The text swap is wrapped in a
@@ -362,7 +357,7 @@ Panel {
           Text {
             id: heroPercent
             textFormat: Text.PlainText
-            text: root.reading(root.batteryInfo.percentage) || "—"
+            text: root.batteryPresent ? Math.round(root.batteryFraction * 100) + "%" : "—"
             color: root.bar.foreground
             font.family: root.bar.fontFamily
             font.pixelSize: Style.font.displayLarge
@@ -409,35 +404,29 @@ Panel {
           }
         }
 
-        // ---------- Stats ----------
-        // Visibility is intentionally only gated by "we've ever loaded data" so
-        // the section never collapses mid-transition. fullyCharged is *not* part
-        // of the condition: UPower briefly reports FullyCharged on plug-in when
-        // the battery sits above the charge-control start threshold, and we
-        // refuse to flicker the whole panel for that ~1s window.
+        // Battery flow is measured at the battery, not total system draw.
         Row {
-          visible: root.batteryInfo.percentage !== undefined
+          visible: root.batteryInfo.device !== ""
           width: parent.width
           spacing: Style.space(20)
 
           Column {
             width: (parent.width - parent.spacing) / 2
             spacing: Style.spacing.labelGap
-            InfoPair { label: Commons.I18n.t("power.batterySize"); value: root.reading(root.batteryInfo.size) }
-            InfoPair { label: Commons.I18n.t("power.chargeCycles"); value: root.reading(root.batteryInfo.cycles) || "—" }
+            InfoPair { visible: root.batteryInfo.health !== null; label: "Battery health"; value: root.value(root.batteryInfo.health, "%", 2) }
+            InfoPair { visible: root.batteryInfo.design !== null; label: "Design capacity"; value: root.value(root.batteryInfo.design, root.batteryInfo.capacityUnit, 2) }
+            InfoPair { visible: root.batteryInfo.full !== null; label: "Full capacity"; value: root.value(root.batteryInfo.full, root.batteryInfo.capacityUnit, 2) }
+            InfoPair { visible: root.batteryInfo.cycles !== null; label: "Cycle count"; value: root.value(root.batteryInfo.cycles, "", 0) }
           }
 
           Column {
             width: (parent.width - parent.spacing) / 2
             spacing: Style.spacing.labelGap
-            InfoPair {
-              label: root.chargeThresholdActive ? Commons.I18n.t("power.chargeLimit") : (root.discharging ? Commons.I18n.t("power.timeLeft") : Commons.I18n.t("power.timeToFull"))
-              value: root.chargeThresholdActive ? (root.reading(root.batteryInfo.threshold) || "-") : (root.batteryFlowIdle ? "-" : (root.batteryInfo.time || "—"))
-            }
-            InfoPair {
-              label: root.chargeThresholdActive ? Commons.I18n.t("power.batteryState") : (root.discharging ? Commons.I18n.t("power.discharging") : Commons.I18n.t("power.charging"))
-              value: root.chargeThresholdActive ? Commons.I18n.t("power.holding") : (root.batteryFull ? "-" : root.reading(root.batteryInfo.rate))
-            }
+            InfoPair { visible: root.batteryInfo.voltage !== null; label: "Voltage"; value: root.value(root.batteryInfo.voltage, "V", 2) }
+            InfoPair { visible: root.batteryInfo.current !== null; label: "Current"; value: root.value(root.batteryInfo.current, "A", 2) }
+            InfoPair { visible: root.batteryInfo.power !== null; label: "Battery flow"; value: root.value(root.batteryInfo.power, "W", 2) }
+            InfoPair { visible: root.timeRemaining > 0; label: root.charging ? "Time to full" : "Time left"; value: root.duration(root.timeRemaining) }
+            InfoPair { visible: root.batteryInfo.limit !== null; label: "Charge limit"; value: root.value(root.batteryInfo.limit, "%", 0) }
           }
         }
 

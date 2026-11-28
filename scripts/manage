@@ -92,7 +92,7 @@ case "$mode" in
       [[ -d $repo/$path ]] || fail "missing plugin directory: $path"
       [[ -z $(find "$repo/$path" -type l -print -quit) ]] || fail "plugin source contains a symlink: $path"
     done
-    (cd "$repo"; find audio bluetooth calendar calendar_backend island network power weather -type f \( -name '*.qml' -o -name '*.js' -o -name '*.py' -o -name LICENSE \) -exec cp --parents -t "$stage" -- {} +)
+    (cd "$repo"; find audio bluetooth calendar calendar_backend island network power weather -type f \( -name '*.qml' -o -name '*.js' -o -name '*.py' -o -name '*.sh' -o -name LICENSE \) -exec cp --parents -t "$stage" -- {} +)
     cp -- "$repo"/{manifest.json,Bar.qml,IslandBorder.qml,Settings.js,SettingsPanel.qml,LICENSE.island,LICENSE.omarchy,THIRD_PARTY.md} "$stage/"
     previous_target=$old_target
     if [[ $old_target == "$repo" ]]; then

@@ -6,6 +6,8 @@ The surface can be anchored at any of the four screen corners, which the user ha
 
 Bluetooth discovery starts only when requested in its management view. Use **Scan for devices** or press `S` to start or stop it; leaving the view stops a scan started by Corner.
 
+The power view reads available battery telemetry directly from sysfs while open. Battery flow is measured at the battery and is not total system consumption. A bolt beside the clock indicates external power: amber while charging and green while plugged in without charging. Its visibility can be changed independently in Controls settings.
+
 The calendar view displays cached events from local calendars, read-only iCalendar subscriptions and experimental CalDAV sources. Google Calendar uses a private iCalendar subscription for display; no Google Cloud project or OAuth registration is required. The calendar panel can open an existing Google Calendar web app or the default browser, and its New event form opens a prefilled Google Calendar draft for the user to review and save. Native editing for local and CalDAV calendars remains future work. Two private Google feeds have been exercised in the running installation; other remote providers remain unverified.
 
 The hybrid Google iCalendar and browser integration is feature-complete for the initial release. User acceptance covered multiple subscriptions, combined agenda and scrolling, recurrence, visibility and markers, navigation, browser event drafts, feed updates after event changes, offline recovery, and persistence across reboot. Google controls feed update timing; browser drafts must still be saved by the user.

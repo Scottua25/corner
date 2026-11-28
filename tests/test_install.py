@@ -76,7 +76,7 @@ exit 1''')
         f = self.bin / name; f.write_text('#!/usr/bin/env bash\nset -e\n' + body + '\n'); f.chmod(0o755)
     def sandbox(self, *command):
         return [self.bwrap, '--unshare-net', '--unshare-pid', '--ro-bind', '/', '/',
-                '--proc', '/proc', '--tmpfs', '/home', '--tmpfs', '/run/user',
+                '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/home', '--tmpfs', '/run/user',
                 '--bind', str(self.home), str(self.home), '--chdir', str(self.home),
                 '--', *map(str, command)]
     def run_script(self, name, *args, env=None, data=None, success=True):

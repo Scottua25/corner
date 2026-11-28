@@ -49,45 +49,76 @@ function batteryFraction(device) {
   return device && device.isPresent ? Math.max(0, Math.min(1, device.percentage)) : 0
 }
 
-function chargeThresholdActive(device, onBattery, states) {
-  var d = device || {}
-  var s = states || {}
-  if (!(d && d.isPresent && !onBattery)) return false
-
-  var fraction = batteryFraction(d)
-  if (d.state === s.Discharging) return false
-  if (d.state === s.PendingCharge) return true
-  if (d.state === s.FullyCharged && fraction < 0.99) return true
-  if (d.state !== s.Charging || fraction >= 0.99) return false
-
-  return Number(d.changeRate || 0) <= 0.2 || Number(d.timeToFull || 0) >= 8 * 60 * 60
+function number(raw, signed) {
+  var text = String(raw === undefined || raw === null ? "" : raw).trim()
+  if (!(signed ? /^-?\d+$/ : /^\d+$/).test(text)) return null
+  var n = Number(text)
+  return Number.isSafeInteger(n) ? n : null
 }
 
-function batteryIcon(device, onBattery, states) {
+function telemetry(raw) {
+  var d = raw || {}, energyFull = number(d.energy_full), energyDesign = number(d.energy_full_design)
+  var chargeFull = number(d.charge_full), chargeDesign = number(d.charge_full_design)
+  var voltage = number(d.voltage_now), current = number(d.current_now, true), watts = number(d.power_now, true)
+  var limit = number(d.charge_control_end_threshold), start = number(d.charge_control_start_threshold)
+  var capacity = number(d.capacity)
+  var useEnergy = energyFull !== null && energyDesign > 0 ? true
+    : chargeFull !== null && chargeDesign > 0 ? false
+    : energyFull !== null || energyDesign !== null
+  var full = useEnergy ? energyFull : chargeFull
+  var design = useEnergy ? energyDesign : chargeDesign
+  var unit = useEnergy ? "Wh" : "Ah"
+  return {
+    device: String(d.device || ""), status: String(d.status || ""),
+    capacity: capacity !== null && capacity <= 100 ? capacity : null,
+    full: full !== null && full > 0 ? full / 1000000 : null,
+    design: design !== null && design > 0 ? design / 1000000 : null,
+    capacityUnit: unit,
+    health: full !== null && full > 0 && design !== null && design > 0 ? full * 100 / design : null,
+    voltage: voltage !== null && voltage > 0 ? voltage / 1000000 : null,
+    current: current !== null ? Math.abs(current) / 1000000 : null,
+    power: watts !== null ? Math.abs(watts) / 1000000 : voltage !== null && voltage > 0 && current !== null ? Math.abs(current) * voltage / 1000000000000 : null,
+    cycles: number(d.cycle_count),
+    limit: limit !== null && limit > 0 && limit <= 100 ? limit : null,
+    start: start !== null && start <= 100 ? start : null
+  }
+}
+
+function batteryState(device, onBattery, states, data) {
+  var d = device || {}, s = states || {}, t = data || {}
+  if (!d.isPresent) return "unavailable"
+  var status = String(t.status || "").toLowerCase()
+  if (status === "charging") return "charging"
+  if (status === "discharging") return "discharging"
+  if (status === "full") return "full"
+  // An exposed limit and a stopped charge do not prove why charging stopped.
+  // Only report holding when the hardware explicitly reports that condition.
+  if ((status === "threshold holding" || status === "charge limit holding") && t.limit !== null && t.limit !== undefined) return "holding"
+  if (status === "not charging") {
+    return onBattery ? "discharging" : "plugged"
+  }
+  if (onBattery || d.state === s.Discharging) return "discharging"
+  if (d.state === s.Charging) return "charging"
+  if (d.state === s.FullyCharged && d.percentage >= 0.995) return "full"
+  return "plugged"
+}
+
+function batteryIcon(device, onBattery, states, data) {
   var d = device || {}
   if (!d.isPresent) return ""
 
   var chargingIcons = ["󰢜", "󰂆", "󰂇", "󰂈", "󰢝", "󰂉", "󰢞", "󰂊", "󰂋", "󰂅"]
   var defaultIcons = ["󰁺", "󰁻", "󰁼", "󰁽", "󰁾", "󰁿", "󰂀", "󰂁", "󰂂", "󰁹"]
   var index = Math.max(0, Math.min(9, Math.floor(d.percentage * 10)))
-  var threshold = chargeThresholdActive(d, onBattery, states)
-
-  if (threshold) return defaultIcons[index]
-  if (d.state === states.FullyCharged) return "󰂅"
-  if (!onBattery) return chargingIcons[index]
+  var state = batteryState(d, onBattery, states, data)
+  if (state === "full") return "󰂅"
+  if (state === "charging") return chargingIcons[index]
   return defaultIcons[index]
 }
 
-function modeLabel(device, onBattery, states, tr) {
-  var t = typeof tr === "function" ? tr : function(key, english) { return english }
-  var d = device || {}
-  if (!d.isPresent) return ""
-
-  var percentage = d.isPresent ? d.percentage : 0
-  if (chargeThresholdActive(d, onBattery, states)) return t("power.threshold", "Threshold")
-  if (onBattery) return t("power.onBattery", "On battery")
-  if (!onBattery && percentage >= 1) return t("power.fullyCharged", "Fully charged")
-  return t("power.charging", "Charging")
+function modeLabel(device, onBattery, states, data) {
+  var names = { charging: "Charging", discharging: "Discharging", plugged: "Plugged in · not charging", full: "Fully charged", holding: "Charge limit holding", unavailable: "Battery unavailable" }
+  return names[batteryState(device, onBattery, states, data)]
 }
 
 // omarchy-battery-status --shell answers in plain digits with the unit
@@ -118,7 +149,9 @@ if (typeof module !== "undefined") {
     parseProfiles: parseProfiles,
     profileIcon: profileIcon,
     batteryFraction: batteryFraction,
-    chargeThresholdActive: chargeThresholdActive,
+    number: number,
+    telemetry: telemetry,
+    batteryState: batteryState,
     batteryIcon: batteryIcon,
     modeLabel: modeLabel,
     profileLabel: profileLabel,

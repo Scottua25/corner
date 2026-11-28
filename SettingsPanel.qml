@@ -197,6 +197,7 @@ Item {
           Toggle { label: "Caffeine indicator"; checked: root.preferences.caffeineIndicator; onChanged: value => root.change("indicators", "caffeine", value) }
           Toggle { label: "Do Not Disturb indicator"; checked: root.preferences.dndIndicator; onChanged: value => root.change("indicators", "dnd", value) }
           Toggle { label: "Mute indicator"; checked: root.preferences.muteIndicator; onChanged: value => root.change("indicators", "mute", value) }
+          Toggle { label: "External power indicator"; checked: root.preferences.externalPowerIndicator; onChanged: value => root.change("indicators", "charging", value) }
           Toggle { label: "Battery indicators"; checked: root.preferences.contextualIndicators; onChanged: value => root.change("indicators", "contextual", value) }
         }
         Column {

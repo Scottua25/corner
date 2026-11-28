@@ -55,7 +55,7 @@ Item {
     if (!settingsValid) return
     let next = JSON.parse(JSON.stringify(rawSettings))
     for (let key of ["position", "clockFormat", "dateFormat", "animations", "animationDuration", "hoverEnabled", "hoverExitDelay", "confirmPower"]) delete next[key]
-    let keys = { workspace: ["count", "orientation", "mode", "sidebarPosition"], controls: ["order", "hidden", "showWeather", "showCalendar"], calendar: ["enabled", "syncMinutes", "weekStart", "showUpcoming", "hiddenCalendars"], weather: ["enabled", "location", "units", "refreshMinutes"], indicators: ["persistent", "contextual", "caffeine", "dnd", "mute"] }
+    let keys = { workspace: ["count", "orientation", "mode", "sidebarPosition"], controls: ["order", "hidden", "showWeather", "showCalendar"], calendar: ["enabled", "syncMinutes", "weekStart", "showUpcoming", "hiddenCalendars"], weather: ["enabled", "location", "units", "refreshMinutes"], indicators: ["persistent", "contextual", "caffeine", "dnd", "mute", "charging"] }
     for (let group in keys) if (next[group] && typeof next[group] === "object" && !Array.isArray(next[group])) for (let key of keys[group]) delete next[group][key]
     if (JSON.stringify(next) === JSON.stringify(rawSettings)) return
     rawSettings = next; preferences = Settings.normalize(next); settingsDirty = true; if (!settingsConflict) settingsSave.restart()
@@ -130,7 +130,7 @@ Item {
     function session(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].openSession() } }
     function settings(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "settings" } }
     function close(): void { for (let s of root.scopes) { s.closeAll() } }
-    function status(): string { return JSON.stringify({ build: root.manifest ? (root.manifest.cornerBuild || "") : "", screens: root.scopes.length, open: root.scopes.length ? root.scopes[0].pinned : false, weatherEnabled: root.preferences.weatherEnabled, weatherUpdated: root.scopes.length ? root.scopes[0].weather.updatedAt : 0, weatherFetching: root.scopes.length ? root.scopes[0].weather.fetching : false, view: root.scopes.length ? root.scopes[0].view : "", calendarEnabled: calendarBackend.enabled, calendarSyncing: calendarBackend.syncing, calendarLastSynced: calendarBackend.lastSynced, calendarDays: Object.keys(calendarBackend.eventsByDate).length, calendarUpcoming: !!calendarBackend.upcoming, calendarFailed: calendarBackend.failed, wifi: Networking.wifiEnabled, idleAvailable: !!root.idle, notificationsAvailable: !!root.notifications, sinkAvailable: !!root.sink, batteryAvailable: !!root.battery }) }
+    function status(): string { return JSON.stringify({ build: root.manifest ? (root.manifest.cornerBuild || "") : "", screens: root.scopes.length, open: root.scopes.length ? root.scopes[0].pinned : false, weatherEnabled: root.preferences.weatherEnabled, weatherUpdated: root.scopes.length ? root.scopes[0].weather.updatedAt : 0, weatherFetching: root.scopes.length ? root.scopes[0].weather.fetching : false, view: root.scopes.length ? root.scopes[0].view : "", calendarEnabled: calendarBackend.enabled, calendarSyncing: calendarBackend.syncing, calendarLastSynced: calendarBackend.lastSynced, calendarDays: Object.keys(calendarBackend.eventsByDate).length, calendarUpcoming: !!calendarBackend.upcoming, calendarFailed: calendarBackend.failed, wifi: Networking.wifiEnabled, idleAvailable: !!root.idle, notificationsAvailable: !!root.notifications, sinkAvailable: !!root.sink, batteryAvailable: !!root.battery, externalPowerIndicator: root.scopes.length ? root.scopes[0].externalPowerIndicator : false, indicatorCharging: root.scopes.length ? root.scopes[0].indicatorCharging : false, batteryState: root.scopes.length ? root.scopes[0].power.powerState : "unavailable", batteryHealth: root.scopes.length ? root.scopes[0].power.batteryInfo.health : null, batteryChargeLimit: root.scopes.length ? root.scopes[0].power.batteryInfo.limit : null }) }
   }
   SystemClock { id: clock; precision: SystemClock.Minutes }
   CalendarPanel.Backend { id: calendarBackend; enabled: root.preferences.calendarEnabled; syncMinutes: root.preferences.calendarSyncMinutes; hiddenCalendars: root.preferences.calendarHidden; clockFormat: root.preferences.clockFormat; dateFormat: root.preferences.dateFormat; now: clock.date }
@@ -143,6 +143,7 @@ Item {
       readonly property bool leftEdge: root.effectiveCorner.endsWith("-left")
       readonly property bool topEdge: root.effectiveCorner.startsWith("top-")
       readonly property var weather: weatherView
+      readonly property var power: powerView
       property bool pinned: false
       property bool hover: false
       property bool focusPrimed: false
@@ -159,7 +160,9 @@ Item {
       readonly property bool awakeIndicator: root.preferences.caffeineIndicator && !!root.idle && root.idle.stayAwake
       readonly property bool dndIndicator: root.preferences.dndIndicator && !!root.notifications && root.notifications.doNotDisturb
       readonly property bool muteIndicator: root.preferences.muteIndicator && !!root.sink && !!root.sink.audio && root.sink.audio.muted
-      readonly property bool batteryIndicator: root.preferences.contextualIndicators && !!root.battery && root.battery.ready && root.battery.isLaptopBattery && (root.battery.state === UPowerDeviceState.Charging || (UPower.onBattery && root.battery.percentage <= 0.2))
+      readonly property bool batteryIndicator: root.preferences.contextualIndicators && !!root.battery && root.battery.ready && root.battery.isLaptopBattery && UPower.onBattery && root.battery.percentage <= 0.2
+      readonly property bool externalPowerIndicator: root.preferences.externalPowerIndicator && !!root.battery && root.battery.ready && root.battery.isPresent && root.battery.isLaptopBattery && !UPower.onBattery
+      readonly property bool indicatorCharging: externalPowerIndicator && root.battery.state === UPowerDeviceState.Charging
       readonly property int indicatorCount: (awakeIndicator ? 1 : 0) + (dndIndicator ? 1 : 0) + (muteIndicator ? 1 : 0) + (batteryIndicator ? 1 : 0)
       property bool canSuspend: false
       property bool canHibernate: false
@@ -266,7 +269,7 @@ Item {
             cornerPosition: root.effectiveCorner; clockHidden: true; timeText: Qt.formatTime(clock.date, root.preferences.clockFormat)
             clockHovered: clockHit.containsMouse
             pct: root.battery ? root.battery.percentage : 0; hasBattery: !!root.battery && root.battery.ready
-            charging: !UPower.onBattery; stayAwake: !!root.idle && root.idle.stayAwake; dnd: !!root.notifications && root.notifications.doNotDisturb
+            charging: !!root.battery && root.battery.state === UPowerDeviceState.Charging && !UPower.onBattery; stayAwake: !!root.idle && root.idle.stayAwake; dnd: !!root.notifications && root.notifications.doNotDisturb
             accent: Commons.Color.accent; textColor: root.ink; green: "#30d158"; red: Commons.Color.urgent
             textFont: Commons.Style.font.family; displayFont: Commons.Style.font.family; glyphFont: Commons.Style.font.family
             opacity: !scope.pinned ? heroClock.progress : 0
@@ -316,7 +319,7 @@ Item {
               audioAvailable: !!root.sink && !!root.sink.audio; wifiAvailable: Networking.backend === NetworkBackendType.NetworkManager; btAvailable: !!root.adapter; idleAvailable: !!root.idle; dndAvailable: !!root.notifications
               controlOrder: root.preferences.controlOrder; hiddenControls: root.preferences.hiddenControls
               batteryAvailable: !!root.battery && root.battery.ready && root.battery.isLaptopBattery
-              batteryState: root.battery ? Math.round(root.battery.percentage * 100) + "% · " + (root.battery.state === UPowerDeviceState.Charging ? "Charging" : root.battery.state === UPowerDeviceState.FullyCharged ? "Charged" : UPower.onBattery ? "On battery" : "Plugged in") : ""
+              batteryState: root.battery ? Math.round(root.battery.percentage * 100) + "% · " + (UPower.onBattery ? "On battery" : root.battery.state === UPowerDeviceState.Charging ? "Charging" : root.battery.state === UPowerDeviceState.FullyCharged && root.battery.percentage >= 0.995 ? "Charged" : "Plugged in · not charging") : ""
               powerProfile: powerView.activeProfile; bgForAccent: root.bg
               onManageWifi: scope.view = "network"
               onManageBt: scope.view = "bluetooth"
@@ -549,6 +552,15 @@ Item {
             scale: factor
             x: scope.leftEdge ? idleRight + (quickLeft - idleRight) * progress : surface.width - rightOffset - width * factor
             y: scope.topEdge ? bottomOffset : surface.height - bottomOffset - height * factor
+          }
+          Text {
+            id: chargingBolt
+            z: 2; visible: scope.externalPowerIndicator
+            x: scope.leftEdge ? heroClock.x - width - 3 : heroClock.x + heroClock.width * heroClock.factor + 3
+            y: heroClock.y + heroClock.height * heroClock.factor / 2 - height / 2
+            text: ""; textFormat: Text.PlainText; color: scope.indicatorCharging ? "#ffb340" : "#30d158"
+            font.family: Commons.Style.font.family; font.pixelSize: 11
+            Accessible.name: scope.indicatorCharging ? "External power, battery charging" : "External power connected"
           }
           Text {
             id: dashboardDate

@@ -20,7 +20,7 @@ function valid(group, key, value) {
   var path = group ? group + "." + key : key
   var enums = { position: ["top-left", "top-right", "bottom-left", "bottom-right"], clockFormat: ["h:mm AP", "HH:mm"], animations: ["system", "off"], "workspace.orientation": ["horizontal", "vertical"], "workspace.sidebarPosition": ["automatic", "left", "right"], "workspace.mode": ["fixed", "dynamic"], "weather.units": ["system", "metric", "imperial"], "calendar.weekStart": ["locale", "monday", "sunday"] }
   if (enums[path]) return enums[path].indexOf(value) >= 0
-  if (["hoverEnabled", "confirmPower", "controls.showWeather", "controls.showCalendar", "weather.enabled", "calendar.enabled", "calendar.showUpcoming", "indicators.persistent", "indicators.contextual", "indicators.caffeine", "indicators.dnd", "indicators.mute"].indexOf(path) >= 0) return typeof value === "boolean"
+  if (["hoverEnabled", "confirmPower", "controls.showWeather", "controls.showCalendar", "weather.enabled", "calendar.enabled", "calendar.showUpcoming", "indicators.persistent", "indicators.contextual", "indicators.caffeine", "indicators.dnd", "indicators.mute", "indicators.charging"].indexOf(path) >= 0) return typeof value === "boolean"
   if (path === "dateFormat") return validDateFormat(value)
   if (path === "weather.location") return typeof value === "string" && value.length <= 160
   if (path === "controls.order" || path === "controls.hidden") return Array.isArray(value) && value.every(function(x, i) { return ["wifi", "bluetooth", "caffeine", "dnd", "battery", "audio"].indexOf(x) >= 0 && value.indexOf(x) === i })
@@ -53,6 +53,7 @@ function normalize(raw) {
     caffeineIndicator: typeof indicators.caffeine === "boolean" ? indicators.caffeine : indicators.persistent !== false,
     dndIndicator: typeof indicators.dnd === "boolean" ? indicators.dnd : indicators.persistent !== false,
     muteIndicator: typeof indicators.mute === "boolean" ? indicators.mute : indicators.persistent !== false,
+    externalPowerIndicator: indicators.charging !== false,
     contextualIndicators: typeof indicators.contextual === "boolean" ? indicators.contextual : true,
     animations: oneOf(v.animations, ["system", "off"], "system"),
     animationDuration: Number.isInteger(Number(v.animationDuration)) && Number(v.animationDuration) >= 0 && Number(v.animationDuration) <= 500 ? Number(v.animationDuration) : 220,
