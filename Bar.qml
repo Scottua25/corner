@@ -574,7 +574,7 @@ Item {
           }
         }
         Item { id: keyFocus; focus: true; Keys.onEscapePressed: { if (scope.trayMenu) scope.backMenu(); else scope.closeAll() } }
-        Connections { target: scope; function onPinnedChanged() { scope.focusPrimed = false; focusPrime.stop(); if (scope.pinned) { scope.focusBaseline = Hyprland.activeToplevel; focusPrime.restart(); powerView.refresh(); Qt.callLater(function() { keyFocus.forceActiveFocus() }) } else scope.focusBaseline = null } }
+        Connections { target: scope; function onPinnedChanged() { scope.focusPrimed = false; focusPrime.stop(); if (scope.pinned) { scope.focusBaseline = Hyprland.activeToplevel; focusPrime.restart(); Qt.callLater(function() { keyFocus.forceActiveFocus() }) } else scope.focusBaseline = null } }
       }
     }
   }

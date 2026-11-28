@@ -21,7 +21,7 @@ Panel {
   property var batteryInfo: ({})
   property var systemInfo: ({})
   property var profiles: []
-  property string activeProfile: ""
+  readonly property string activeProfile: PowerProfiles.profile === PowerProfile.PowerSaver ? "power-saver" : PowerProfiles.profile === PowerProfile.Performance ? "performance" : "balanced"
   property int profileIndex: 0
   property bool cursorActive: false
   readonly property bool showPercentage: setting("showPercentage", false) === true
@@ -143,10 +143,9 @@ Panel {
   }
 
   function refresh() {
-    if (!batteryPresent) return
+    if (!opened || !batteryPresent) return
 
     if (!batteryProc.running) batteryProc.running = true
-    if (!profilesProc.running) profilesProc.running = true
     if (!systemProc.running) systemProc.running = true
   }
 
@@ -165,7 +164,6 @@ Panel {
     // transient empty payloads so the buttons don't blink out.
     if (parsed.profiles.length === 0) return
     profiles = parsed.profiles
-    activeProfile = parsed.activeProfile
     profileIndex = parsed.profileIndex
     if (opened && !cursorActive) {
       var idx = profiles.indexOf(activeProfile)
@@ -196,9 +194,14 @@ Panel {
       }
 
       refresh()
+      if (!profilesProc.running) profilesProc.running = true
       var idx = profiles.indexOf(activeProfile)
       profileIndex = idx >= 0 ? idx : 0
       cursorActive = false
+    } else {
+      batteryProc.running = false
+      profilesProc.running = false
+      systemProc.running = false
     }
   }
 
