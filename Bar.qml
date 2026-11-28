@@ -33,6 +33,12 @@ Item {
   property var rawSettings: ({})
   property bool settingsValid: true
   property string settingsError: ""
+  property bool settingsDirty: false
+  property bool settingsSaving: false
+  property bool settingsConflict: false
+  property string settingsDiskText: ""
+  property string settingsWriteText: ""
+  property var settingsWriterInstance: null
   readonly property string settingsDirectory: (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config") + "/omarchy-corner"
   function updateSetting(group, key, value) {
     if (!settingsValid) { settingsError = "Fix the invalid settings file before saving"; return }
@@ -41,7 +47,7 @@ Item {
     let next = JSON.parse(JSON.stringify(rawSettings))
     if (group) { if (!next[group] || typeof next[group] !== "object" || Array.isArray(next[group])) next[group] = {}; next[group][key] = value }
     else next[key] = value
-    rawSettings = next; preferences = Settings.normalize(next); settingsError = ""; settingsSave.restart()
+    rawSettings = next; preferences = Settings.normalize(next); settingsError = ""; settingsDirty = true; if (!settingsConflict) settingsSave.restart()
   }
   function resetSettings() {
     if (!settingsValid) return
@@ -49,17 +55,29 @@ Item {
     for (let key of ["position", "clockFormat", "dateFormat", "animations", "animationDuration", "hoverEnabled", "hoverExitDelay", "confirmPower"]) delete next[key]
     let keys = { workspace: ["count", "orientation", "mode", "sidebarPosition"], controls: ["order", "hidden", "showWeather", "showCalendar"], calendar: ["source", "enabled", "syncMinutes", "weekStart", "showUpcoming", "hiddenCalendars", "defaultCalendarId"], weather: ["provider", "location", "units", "refreshMinutes"], indicators: ["persistent", "contextual"] }
     for (let group in keys) if (next[group] && typeof next[group] === "object" && !Array.isArray(next[group])) for (let key of keys[group]) delete next[group][key]
-    rawSettings = next; preferences = Settings.normalize(next); settingsSave.restart()
+    rawSettings = next; preferences = Settings.normalize(next); settingsDirty = true; if (!settingsConflict) settingsSave.restart()
   }
-  Timer { id: settingsSave; interval: 200; onTriggered: if (!settingsMkdir.running) settingsMkdir.running = true }
-  Process { id: settingsMkdir; command: ["mkdir", "-p", root.settingsDirectory]; onExited: function(code) { if (code === 0) settingsFile.setText(JSON.stringify(root.rawSettings, null, 2) + "\n"); else root.settingsError = "Could not create settings directory" } }
+  function retrySettings() { if (settingsValid && settingsDirty && !settingsSaving && !settingsConflict) settingsSave.restart() }
+  function reloadSettings() { settingsSave.stop(); settingsDirty = false; settingsConflict = false; settingsError = ""; settingsFile.reload() }
+  function recoverSettings() { if (!settingsValid && !settingsBackup.running) { settingsBackup.command = ["cp", "-p", "--", settingsDirectory + "/settings.json", settingsDirectory + "/settings.invalid." + Date.now() + ".json"]; settingsBackup.running = true } }
+  Timer { id: settingsSave; interval: 200; onTriggered: if (!root.settingsSaving && !root.settingsConflict && !settingsMkdir.running) settingsMkdir.running = true }
+  Process { id: settingsBackup; onExited: function(code) { if (code === 0) { root.settingsValid = true; root.settingsConflict = false; root.settingsDirty = true; root.settingsError = "Invalid file backed up; saving last valid preferences"; settingsSave.restart() } else root.settingsError = "Could not back up the invalid file; preferences were not replaced" } }
+  Process { id: settingsMkdir; command: ["mkdir", "-p", root.settingsDirectory]; onExited: function(code) { if (code === 0 && !root.settingsConflict) { root.settingsWriteText = JSON.stringify(root.rawSettings, null, 2) + "\n"; root.settingsSaving = true; root.settingsWriterInstance = settingsWriter.createObject(root); root.settingsWriterInstance.setText(root.settingsWriteText) } else if (code !== 0) root.settingsError = "Could not create settings directory; changes are not saved" } }
+  Component {
+    id: settingsWriter
+    FileView {
+      path: root.settingsDirectory + "/settings.json"; atomicWrites: true; blockLoading: true; printErrors: false
+      onSaved: { root.settingsSaving = false; root.settingsDiskText = root.settingsWriteText; if (!root.settingsConflict && JSON.stringify(root.rawSettings, null, 2) + "\n" === root.settingsWriteText) { root.settingsDirty = false; root.settingsError = "" } else if (!root.settingsConflict) settingsSave.restart(); let writer = root.settingsWriterInstance; root.settingsWriterInstance = null; Qt.callLater(function() { writer.destroy() }) }
+      onSaveFailed: { root.settingsSaving = false; root.settingsDirty = true; root.settingsError = "Could not save settings; changes are not saved"; let writer = root.settingsWriterInstance; root.settingsWriterInstance = null; Qt.callLater(function() { writer.destroy() }) }
+    }
+  }
   FileView {
     id: settingsFile
     path: root.settingsDirectory + "/settings.json"
     watchChanges: true; printErrors: false; blockLoading: true; atomicWrites: true
     onFileChanged: reload()
-    onLoaded: { try { let data = text(); if (data.length > 262144) throw new Error("too large"); let obj = JSON.parse(data); if (!obj || typeof obj !== "object" || Array.isArray(obj)) throw new Error("not an object"); root.rawSettings = obj; root.preferences = Settings.normalize(obj); root.settingsValid = true; root.settingsError = "" } catch (e) { root.settingsValid = false; root.settingsError = "Invalid settings file; changes disabled"; console.warn("corner: invalid settings; retaining last valid values") } }
-    onSaveFailed: root.settingsError = "Could not save settings"
+    onLoaded: { try { let data = text(); if (data.length > 262144) throw new Error("too large"); let obj = JSON.parse(data); if (!obj || typeof obj !== "object" || Array.isArray(obj)) throw new Error("not an object"); if (root.settingsDirty && data !== root.settingsDiskText && data !== root.settingsWriteText) { root.settingsConflict = true; settingsSave.stop(); root.settingsError = "Settings changed externally; reload to discard unsaved edits"; return } if (root.settingsDirty) return; root.settingsDiskText = data; root.rawSettings = obj; root.preferences = Settings.normalize(obj); root.settingsValid = true; root.settingsError = "" } catch (e) { settingsSave.stop(); root.settingsValid = false; root.settingsError = "Invalid settings file; back it up before recovery"; console.warn("corner: invalid settings; retaining last valid values") } }
+    onLoadFailed: function(error) { if (error !== FileViewError.FileNotFound) { root.settingsValid = false; root.settingsError = "Could not read settings file" } }
   }
   readonly property string position: "bottom"
   readonly property string effectiveCorner: preferences.position
@@ -488,7 +506,7 @@ Item {
               MiniButton { label: "‹"; tip: "Back to dashboard"; onClicked: scope.view = "dashboard" }
               Text { anchors.verticalCenter: parent.verticalCenter; text: "Settings"; textFormat: Text.PlainText; color: root.ink; font.pixelSize: 15; font.bold: true }
             }
-            SettingsPanel { id: settingsView; width: parent.width; height: Math.max(0, parent.height - 44); preferences: root.preferences; calendarSources: calendarBackend.availableCalendars; calendarAccounts: calendarBackend.accountItems; calendarBusy: calendarBackend.accountBusy; calendarMessage: calendarBackend.accountMessage; calendarSyncFailed: calendarBackend.failed; previewTime: clock.date; version: root.manifest && root.manifest.version ? root.manifest.version : "0.1.0"; errorText: root.settingsError; onChange: (group, key, value) => root.updateSetting(group, key, value); onResetRequested: root.resetSettings(); onAccountRequest: (action, data) => calendarBackend.accountRequest(action, data) }
+            SettingsPanel { id: settingsView; width: parent.width; height: Math.max(0, parent.height - 44); preferences: root.preferences; calendarSources: calendarBackend.availableCalendars; calendarAccounts: calendarBackend.accountItems; calendarBusy: calendarBackend.accountBusy; calendarMessage: calendarBackend.accountMessage; calendarSyncFailed: calendarBackend.failed; previewTime: clock.date; version: root.manifest && root.manifest.version ? root.manifest.version : "0.1.0"; errorText: root.settingsError; settingsValid: root.settingsValid; settingsDirty: root.settingsDirty; settingsSaving: root.settingsSaving; settingsConflict: root.settingsConflict; onChange: (group, key, value) => root.updateSetting(group, key, value); onResetRequested: root.resetSettings(); onRetryRequested: root.retrySettings(); onReloadRequested: root.reloadSettings(); onRecoverRequested: root.recoverSettings(); onAccountRequest: (action, data) => calendarBackend.accountRequest(action, data) }
           }
           QtObject {
             id: networkBar

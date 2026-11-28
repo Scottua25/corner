@@ -8,6 +8,11 @@ Item {
   property string version: "0.1.0"
   property date previewTime: new Date()
   property string errorText: ""
+  property bool settingsValid: true
+  property bool settingsDirty: false
+  property bool settingsSaving: false
+  property bool settingsConflict: false
+  property bool recovering: false
   property var calendarSources: []
   property var calendarAccounts: []
   property bool calendarBusy: false
@@ -23,6 +28,9 @@ Item {
   readonly property real preferredContentHeight: tabs.implicitHeight + 8 + contents.implicitHeight
   signal change(string group, string key, var value)
   signal resetRequested()
+  signal retryRequested()
+  signal reloadRequested()
+  signal recoverRequested()
   signal accountRequest(string action, var data)
   onCategoryChanged: if (category === "Calendar") accountRequest("list", {})
   readonly property color ink: Commons.Color.foreground
@@ -81,15 +89,18 @@ Item {
   }
   component Input: Column {
     id: input
-    property string label: ""; property string value: ""; property int limit: 120; property bool numeric: false; property bool secret: false
+    property string label: ""; property string value: ""; property int limit: 120; property bool numeric: false; property bool secret: false; property bool requiredValue: false
+    property int minimum: 0; property int maximum: 2147483647; property string error: ""
     property alias text: field.text
     signal submitted(string value)
     width: parent.width; spacing: 4
     Label { width: parent.width; text: input.label }
     Rectangle {
       width: parent.width; height: 32; radius: 6; color: Qt.alpha(root.ink, 0.08); border.width: field.activeFocus ? 1 : 0; border.color: root.accent
-      TextInput { id: field; anchors.fill: parent; anchors.margins: 7; color: root.ink; font.pixelSize: 12; text: input.value; selectByMouse: true; maximumLength: input.limit; echoMode: input.secret ? TextInput.Password : TextInput.Normal; inputMethodHints: input.numeric ? Qt.ImhDigitsOnly : input.secret ? Qt.ImhSensitiveData | Qt.ImhNoPredictiveText : Qt.ImhNone; clip: true; onEditingFinished: if (text !== input.value) input.submitted(text) }
+      TextInput { id: field; anchors.fill: parent; anchors.margins: 7; color: root.ink; font.pixelSize: 12; text: input.value; selectByMouse: true; maximumLength: input.limit; echoMode: input.secret ? TextInput.Password : TextInput.Normal; inputMethodHints: input.numeric ? Qt.ImhDigitsOnly : input.secret ? Qt.ImhSensitiveData | Qt.ImhNoPredictiveText : Qt.ImhNone; clip: true; Accessible.name: input.label; onEditingFinished: { if (text === input.value) return; if ((input.requiredValue && !text.trim()) || (input.numeric && (!/^\d+$/.test(text.trim()) || Number(text) < input.minimum || Number(text) > input.maximum))) { input.error = input.numeric ? "Enter a whole number from " + input.minimum + " to " + input.maximum : "A value is required"; text = input.value; return } input.error = ""; input.submitted(text) } }
     }
+    Note { visible: input.error !== ""; text: input.error; color: Commons.Color.urgent }
+    onValueChanged: if (!field.activeFocus) field.text = value
   }
 
   Column {
@@ -107,6 +118,12 @@ Item {
         id: contents
         width: settingsScroll.width; spacing: 9
         Note { visible: root.errorText !== ""; text: root.errorText; color: Commons.Color.urgent }
+        Note { visible: root.settingsDirty && root.errorText === ""; text: root.settingsSaving ? "Saving preferences…" : "Preferences waiting to save…" }
+        Row { visible: root.settingsDirty || !root.settingsValid; spacing: 6
+          Press { visible: root.settingsDirty && root.settingsValid && !root.settingsConflict; enabled: !root.settingsSaving; label: "Retry save"; onClicked: root.retryRequested() }
+          Press { visible: root.settingsDirty || root.settingsConflict; enabled: !root.settingsSaving; label: "Reload saved"; onClicked: root.reloadRequested() }
+          Press { visible: !root.settingsValid; label: root.recovering ? "Confirm backup and recovery" : "Recover settings…"; onClicked: { if (root.recovering) { root.recovering = false; root.recoverRequested() } else root.recovering = true } }
+        }
         Column {
           width: parent.width; spacing: 8; visible: root.category === "Appearance"
           Label { text: "Screen position"; font.bold: true }
@@ -126,15 +143,15 @@ Item {
           }
           Choice { label: "Clock"; values: ["h:mm AP", "HH:mm"]; labels: ["12-hour", "24-hour"]; current: root.preferences.clockFormat; onChanged: value => root.change("", "clockFormat", value) }
           Choice { label: "Date preset"; values: ["ddd, MMM d", "dddd, MMMM d", "yyyy-MM-dd", "M/d/yyyy"]; labels: ["Short", "Long", "ISO", "Numeric"]; current: root.preferences.dateFormat; onChanged: value => root.change("", "dateFormat", value) }
-          Input { label: "Custom Qt date format"; value: root.preferences.dateFormat; onSubmitted: value => { if (value.trim()) root.change("", "dateFormat", value) } }
-          Note { text: "Preview: " + Qt.formatTime(root.previewTime, root.preferences.clockFormat) + "  ·  " + Qt.formatDate(root.previewTime, root.preferences.dateFormat) }
+          Input { id: dateFormatInput; label: "Custom Qt date format"; requiredValue: true; value: root.preferences.dateFormat; onSubmitted: value => root.change("", "dateFormat", value) }
+          Note { text: "Preview: " + Qt.formatTime(root.previewTime, root.preferences.clockFormat) + "  ·  " + (dateFormatInput.text.trim() ? Qt.formatDate(root.previewTime, dateFormatInput.text) : "Enter a date format") }
         }
         Column {
           width: parent.width; spacing: 8; visible: root.category === "Workspaces"
           Choice { label: "Orientation"; values: ["horizontal", "vertical"]; labels: ["Horizontal", "Vertical"]; current: root.preferences.workspaceOrientation; onChanged: value => root.change("workspace", "orientation", value) }
           Choice { visible: root.preferences.workspaceOrientation === "vertical"; label: "Sidebar side"; values: ["automatic", "left", "right"]; labels: ["Automatic", "Left", "Right"]; current: root.preferences.workspaceSidebarPosition; onChanged: value => root.change("workspace", "sidebarPosition", value) }
           Choice { label: "Display"; values: ["fixed", "dynamic"]; labels: ["Fixed", "Dynamic"]; current: root.preferences.workspaceMode; onChanged: value => root.change("workspace", "mode", value) }
-          Choice { label: "Workspace count"; values: [1,2,3,4,5,6,7,8,9,10]; labels: ["1","2","3","4","5","6","7","8","9","10"]; current: root.preferences.workspaceCount; onChanged: value => root.change("workspace", "count", value) }
+          Choice { visible: root.preferences.workspaceMode === "fixed"; label: "Workspace count"; values: [1,2,3,4,5,6,7,8,9,10]; labels: ["1","2","3","4","5","6","7","8","9","10"]; current: root.preferences.workspaceCount; onChanged: value => root.change("workspace", "count", value) }
           Note { text: "Fixed count applies in fixed mode. Dynamic mode displays up to ten existing workspaces, including the active workspace." }
         }
         Column {
@@ -158,14 +175,14 @@ Item {
           Input { label: "Location (blank uses automatic location)"; limit: 160; value: root.preferences.weatherLocation; onSubmitted: value => root.change("weather", "location", value) }
           Choice { label: "Units"; values: ["system", "metric", "imperial"]; labels: ["System", "Metric", "Imperial"]; current: root.preferences.weatherUnits; onChanged: value => root.change("weather", "units", value) }
           Choice { label: "Refresh interval"; values: [5,10,15,30,60,120]; labels: ["5 min","10 min","15 min","30 min","60 min","120 min"]; current: root.preferences.weatherRefreshMinutes; onChanged: value => root.change("weather", "refreshMinutes", value) }
-          Input { label: "Custom interval (5–1440 minutes)"; numeric: true; value: String(root.preferences.weatherRefreshMinutes); onSubmitted: value => { let n = Number(value); if (Number.isInteger(n) && n >= 5 && n <= 1440) root.change("weather", "refreshMinutes", n) } }
+          Input { label: "Custom interval (5–1440 minutes)"; numeric: true; minimum: 5; maximum: 1440; value: String(root.preferences.weatherRefreshMinutes); onSubmitted: value => root.change("weather", "refreshMinutes", Number(value)) }
           Note { text: "Provider: Island's wttr.in and Open-Meteo integration. Provider selection is not implemented." }
         }
         Column {
           width: parent.width; spacing: 8; visible: root.category === "Calendar"
           Toggle { label: "Calendar synchronization"; checked: root.preferences.calendarEnabled; onChanged: value => root.change("calendar", "enabled", value) }
           Choice { label: "Sync interval"; values: [5,10,15,30,60,120]; labels: ["5 min","10 min","15 min","30 min","60 min","120 min"]; current: root.preferences.calendarSyncMinutes; onChanged: value => root.change("calendar", "syncMinutes", value) }
-          Input { label: "Custom interval (5–1440 minutes)"; numeric: true; value: String(root.preferences.calendarSyncMinutes); onSubmitted: value => { let n = Number(value); if (Number.isInteger(n) && n >= 5 && n <= 1440) root.change("calendar", "syncMinutes", n) } }
+          Input { label: "Custom interval (5–1440 minutes)"; numeric: true; minimum: 5; maximum: 1440; value: String(root.preferences.calendarSyncMinutes); onSubmitted: value => root.change("calendar", "syncMinutes", Number(value)) }
           Choice { label: "First day"; values: ["locale", "monday", "sunday"]; labels: ["Locale", "Monday", "Sunday"]; current: root.preferences.calendarWeekStart; onChanged: value => root.change("calendar", "weekStart", value) }
           Toggle { label: "Upcoming event on card"; checked: root.preferences.calendarShowUpcoming; onChanged: value => root.change("calendar", "showUpcoming", value) }
           Label { text: "Calendar visibility"; font.bold: true }
@@ -223,8 +240,8 @@ Item {
           width: parent.width; spacing: 8; visible: root.category === "Behavior"
           Toggle { label: "Hover expansion"; checked: root.preferences.hoverEnabled; onChanged: value => root.change("", "hoverEnabled", value) }
           Toggle { label: "Surface animations"; checked: root.preferences.animations !== "off"; onChanged: value => root.change("", "animations", value ? "system" : "off") }
-          Input { label: "Animation duration (0–500 ms)"; numeric: true; value: String(root.preferences.animationDuration); onSubmitted: value => { let n = Number(value); if (Number.isInteger(n) && n >= 0 && n <= 500) root.change("", "animationDuration", n) } }
-          Input { label: "Hover-exit delay (0–2000 ms)"; numeric: true; value: String(root.preferences.hoverExitDelay); onSubmitted: value => { let n = Number(value); if (Number.isInteger(n) && n >= 0 && n <= 2000) root.change("", "hoverExitDelay", n) } }
+          Input { label: "Animation duration (0–500 ms)"; numeric: true; maximum: 500; value: String(root.preferences.animationDuration); onSubmitted: value => root.change("", "animationDuration", Number(value)) }
+          Input { label: "Hover-exit delay (0–2000 ms)"; numeric: true; maximum: 2000; value: String(root.preferences.hoverExitDelay); onSubmitted: value => root.change("", "hoverExitDelay", Number(value)) }
           Toggle { label: "Confirm logout / restart / shutdown"; checked: root.preferences.confirmPower; onChanged: value => root.change("", "confirmPower", value) }
           Note { text: "Surface morphs respect the system animation setting. Small control animations and panel dismissal are not configurable yet." }
         }
@@ -233,6 +250,7 @@ Item {
           Label { text: "Corner " + root.version; font.bold: true }
           Note { text: "Native Omarchy replacement bar. Derived from Omarchy Island, Omarchy and Chronica. See LICENSE.island, LICENSE.omarchy and THIRD_PARTY.md in the project repository for licenses and attribution." }
           Press { label: root.resetting ? "Cancel reset" : "Reset settings…"; onClicked: root.resetting = !root.resetting }
+          Note { visible: root.resetting; text: "Reset preferences only. Calendar accounts, credentials and cached data are kept." }
           Row { visible: root.resetting; spacing: 8
             Label { anchors.verticalCenter: parent.verticalCenter; text: "Reset supported settings?" }
             Press { label: "Confirm"; onClicked: { root.resetting = false; root.resetRequested() } }
