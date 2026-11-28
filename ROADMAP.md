@@ -8,10 +8,11 @@
 - Optional Chronica-derived calendar backend with on-demand Python synchronization, persistent cache, event dots, selected-day agenda, calendar visibility, multiple read-only subscriptions and local calendars. Agenda scrolling is independent of the month grid; event time and title occupy separate columns.
 - Google Calendar display uses private iCal feeds, with event creation delegated to the user's browser or existing web app. This requires neither OAuth registration nor a hosted service. Two private feeds have been tested; private addresses remain in Secret Service. A successful feed fetch does not establish that Google has published recent changes.
 - Live testing resolved the reported obsolete recurring-event discrepancy: Google retained the series in its feed, which Corner interpreted correctly. Deleting a historical occurrence with “This and following events” and refreshing the feed resolved it; see README troubleshooting.
+- The hybrid Google iCal/browser calendar is accepted and feature-complete for the initial release. User testing passed multiple subscriptions, agenda scrolling and navigation, recurrence, visibility and markers, browser event drafts, feed synchronization after event changes, offline recovery and persistence across reboot.
 
 ## Next: calendar integrity and live verification
 
-- Test agenda scrolling, long titles, event time alignment, calendar visibility controls and the repaired settings error with real pointer input. Test the browser event draft with disposable data and verify offline cache and manual refresh without assuming Google updates feeds immediately.
+- Continue regression testing calendar behavior when changing it; Google controls feed update timing. The user acceptance tests for the existing Google workflow have passed.
 - Expand recurrence support only with focused tests: `RANGE=THISANDFUTURE` and sub-daily rules currently fail safely, preserving the last complete cache. Continue testing modified and cancelled occurrences, time zones and feed reconciliation.
 - Validate iCloud and CalDAV with disposable accounts, review credential migration and removal failure behavior, and implement native local/CalDAV event editing only after the read-only and browser flows are stable. Legacy Google OAuth code is isolated and not part of the intended product path.
 
