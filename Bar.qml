@@ -37,6 +37,7 @@ Item {
   property bool settingsSaving: false
   property bool settingsConflict: false
   property string settingsDiskText: ""
+  property bool settingsDiskExists: false
   property string settingsWriteText: ""
   property var settingsWriterInstance: null
   readonly property string settingsDirectory: (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config") + "/omarchy-corner"
@@ -69,7 +70,7 @@ Item {
     id: settingsWriter
     FileView {
       path: root.settingsDirectory + "/settings.json"; atomicWrites: true; blockLoading: true; printErrors: false
-      onSaved: { root.settingsSaving = false; root.settingsDiskText = root.settingsWriteText; if (!root.settingsConflict && JSON.stringify(root.rawSettings, null, 2) + "\n" === root.settingsWriteText) { root.settingsDirty = false; root.settingsError = "" } else if (!root.settingsConflict) settingsSave.restart(); let writer = root.settingsWriterInstance; root.settingsWriterInstance = null; Qt.callLater(function() { writer.destroy() }) }
+      onSaved: { root.settingsSaving = false; root.settingsDiskText = root.settingsWriteText; root.settingsDiskExists = true; if (!root.settingsConflict && JSON.stringify(root.rawSettings, null, 2) + "\n" === root.settingsWriteText) { root.settingsDirty = false; root.settingsError = "" } else if (!root.settingsConflict) settingsSave.restart(); let writer = root.settingsWriterInstance; root.settingsWriterInstance = null; Qt.callLater(function() { writer.destroy() }) }
       onSaveFailed: { root.settingsSaving = false; root.settingsDirty = true; root.settingsError = "Could not save settings; changes are not saved"; let writer = root.settingsWriterInstance; root.settingsWriterInstance = null; Qt.callLater(function() { writer.destroy() }) }
     }
   }
@@ -78,8 +79,8 @@ Item {
     path: root.settingsDirectory + "/settings.json"
     watchChanges: true; printErrors: false; blockLoading: true; atomicWrites: true
     onFileChanged: reload()
-    onLoaded: { try { let data = text(); if (data.length > 262144) throw new Error("too large"); let obj = JSON.parse(data); if (!obj || typeof obj !== "object" || Array.isArray(obj)) throw new Error("not an object"); if (root.settingsDirty && data !== root.settingsDiskText && data !== root.settingsWriteText) { root.settingsConflict = true; settingsSave.stop(); root.settingsError = "Settings changed externally; reload to discard unsaved edits"; return } if (root.settingsDirty) return; root.settingsDiskText = data; root.rawSettings = obj; root.preferences = Settings.normalize(obj); root.settingsValid = true; root.settingsError = "" } catch (e) { settingsSave.stop(); root.settingsValid = false; root.settingsError = "Invalid settings file; back it up before recovery"; console.warn("corner: invalid settings; retaining last valid values") } }
-    onLoadFailed: function(error) { if (error === FileViewError.FileNotFound) { if (root.settingsDirty) { root.settingsConflict = true; settingsSave.stop(); root.settingsError = "Settings file was removed externally; reload to discard unsaved edits" } else { root.settingsDiskText = ""; root.rawSettings = ({}); root.preferences = Settings.normalize({}); root.settingsValid = true; root.settingsError = "" } } else { root.settingsValid = false; root.settingsError = "Could not read settings file" } }
+    onLoaded: { try { let data = text(); if (data.length > 262144) throw new Error("too large"); let obj = JSON.parse(data); if (!obj || typeof obj !== "object" || Array.isArray(obj)) throw new Error("not an object"); if (root.settingsDirty && data !== root.settingsDiskText && data !== root.settingsWriteText) { root.settingsConflict = true; settingsSave.stop(); root.settingsError = "Settings changed externally; reload to discard unsaved edits"; return } if (root.settingsDirty) return; root.settingsDiskText = data; root.settingsDiskExists = true; root.rawSettings = obj; root.preferences = Settings.normalize(obj); root.settingsValid = true; root.settingsError = "" } catch (e) { settingsSave.stop(); root.settingsValid = false; root.settingsError = "Invalid settings file; back it up before recovery"; console.warn("corner: invalid settings; retaining last valid values") } }
+    onLoadFailed: function(error) { if (error === FileViewError.FileNotFound) { if (root.settingsDirty && root.settingsDiskExists) { root.settingsConflict = true; settingsSave.stop(); root.settingsError = "Settings file was removed externally; reload to discard unsaved edits" } else if (!root.settingsDirty) { root.settingsDiskText = ""; root.settingsDiskExists = false; root.rawSettings = ({}); root.preferences = Settings.normalize({}); root.settingsValid = true; root.settingsError = "" } } else { root.settingsValid = false; root.settingsError = "Could not read settings file" } }
   }
   readonly property string position: "bottom"
   readonly property string effectiveCorner: preferences.position
