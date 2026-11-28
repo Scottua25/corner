@@ -535,7 +535,7 @@ Item {
             MouseArea { anchors.fill: parent; onClicked: scope.view = "calendar" }
             Accessible.role: Accessible.Button; Accessible.name: "Open calendar, " + text
           }
-          MiniButton { x: scope.topEdge && scope.leftEdge ? parent.width - width - 16 : scope.middleEdge && scope.leftEdge ? scope.idleWidth + 32 : 16; y: scope.topEdge ? 6 : parent.height - height - 6; visible: scope.pinned && scope.view === "dashboard"; label: "⚙"; tip: "Settings"; onClicked: scope.view = "settings" }
+          MiniButton { x: scope.leftEdge ? parent.width - width - 16 : 16; y: scope.topEdge ? 6 : parent.height - height - 6; visible: scope.pinned && scope.view === "dashboard"; label: "⚙"; tip: "Settings"; onClicked: scope.view = "settings" }
           MouseArea {
             id: clockHit
             width: scope.idleWidth + (quickActions.clockBoxWidth - scope.idleWidth) * heroClock.progress
