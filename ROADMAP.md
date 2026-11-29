@@ -21,7 +21,7 @@
 
 1. **Clean-system lifecycle verification.** Exercise installation, update, version rollback, bar restoration and removal on a disposable stock Omarchy 4.5 desktop, including no Island, missing optional calendar dependencies, previous-bar selection, and retention of external preferences and credentials. Native update and removal must be verified without assuming automatic version rollback or data purge; prior custom-installer simulations do not validate the native manager. Observe the previously reported transient notification-service startup timeout during restart testing; it is not a confirmed Corner defect.
 2. **Final regression testing.** Verify the accepted settings and controls, four corners, calendar workflows, native panel navigation, tray menus, fullscreen, theme changes, disabled animations and global shortcuts. Use disposable calendar data for writes and do not modify personal events without permission. Google controls iCal feed update timing; unsupported `RANGE=THISANDFUTURE` and sub-daily recurrence rules continue to fail safely.
-3. **Public release preparation.** Select a project-wide license for Corner’s original code, then review dependencies, attribution, security, native installation guidance and the release checklist before publication. Keep the repository private until authorized otherwise.
+3. **Public release preparation.** Review dependencies, attribution, security, native installation guidance and the release checklist before publication. Corner’s original contributions are MIT licensed. Keep the repository private until authorized otherwise.
 
 ## Deferred
 

@@ -8,4 +8,4 @@
 
 `calendar_backend/` adapts [Chronica](https://github.com/promaaa/sync-calendar-omarchy) at commit `e633b4a9c34db6a197255b8d14a6348b60807c59`, including its account setup and calendar synchronization code; its MIT license and copyright notice are in `calendar_backend/LICENSE`.
 
-The notices above cover third-party material; they do not grant a license to Corner’s original code. No separate project-wide license has yet been selected.
+Corner’s original contributions are licensed under the MIT license in `LICENSE`. The third-party notices above remain applicable to their respective components.

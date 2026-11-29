@@ -89,4 +89,4 @@ The automated calendar tests use temporary XDG directories and disposable local 
 
 ## Licensing
 
-Third-party components and their included license notices are listed in [THIRD_PARTY.md](THIRD_PARTY.md). A project-wide license for Corner’s original code has not yet been selected.
+Corner’s original contributions are licensed under the [MIT License](LICENSE). Third-party components retain their own copyright and license notices, listed in [THIRD_PARTY.md](THIRD_PARTY.md).

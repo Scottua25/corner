@@ -15,7 +15,7 @@ The accepted feature baseline is `d333f6d`, tagged `checkpoint-2026-11-28-power-
 
 1. Test native installation, enabling, update, fallback and removal on a disposable clean compatible Omarchy system, without Island and with optional dependencies absent. Verify external data retention. Do not run destructive tests against the active installation; automated lifecycle tests must use the fail-closed isolation described in AGENTS.md.
 2. Run final interactive regression across the accepted features, four corners, theme changes, fullscreen, disabled animations, tray, panels and global shortcuts. Multi-monitor support remains deferred.
-3. Select a project-wide license for Corner’s original code, then review release versioning, licenses, dependencies, privacy and repository visibility before any publication. Keep the repository private until explicitly authorized.
+3. Review release versioning, licenses, dependencies, privacy and repository visibility before any publication. Corner’s original contributions are MIT licensed; retain the upstream notices. Keep the repository private until explicitly authorized.
 
 ## Known limitations
 
