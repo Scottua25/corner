@@ -1,4 +1,34 @@
-# Development and live testing
+# Development
+
+## Architecture
+
+Corner is a native Omarchy 4.5 replacement-bar plugin. It runs inside the existing Omarchy Quickshell process, using a persistent, animated corner surface with zero reserved screen space and an input region confined to the visible content. Embedded management views use supported Omarchy and Quickshell services. Omarchy continues to handle notifications and OSDs.
+
+Prefer event-driven service bindings and on-demand work. Poll panel details only while the relevant panel is visible; enabled weather and calendar synchronization may run in the background. Calendar helpers run asynchronously and exit after each operation. Preserve persistent visual components where needed for smooth transitions without keeping their data collection active.
+
+The initial release targets a single monitor and four corner positions. See [THIRD_PARTY.md](THIRD_PARTY.md) for adapted components and license notices.
+
+## Contribution and validation
+
+Develop in a separate checkout. Keep credentials, private calendar URLs, personal events, caches, settings and backups out of Git. Test calendar writes only with disposable data. Preserve upstream attribution and avoid adding persistent processes or dependencies without a clear need.
+
+Run the focused automated checks appropriate to a change:
+
+```sh
+omarchy plugin validate .
+node tests/test_settings.js
+node tests/test_battery.js
+node tests/test_media.js
+TZ=America/New_York node tests/test_event_url.js
+python3 -m unittest discover -s tests -p 'test_calendar*.py' -v
+python3 -m py_compile calendar_backend/fetch-events.py calendar_backend/accounts.py calendar_backend/web_calendar.py
+```
+
+Calendar tests use temporary XDG directories and disposable events. For stronger isolation, run them with the real home and user runtime hidden, a read-only host filesystem and an isolated network. All installation, removal and purge tests must use that fail-closed filesystem, PID and network isolation with only a temporary checkout and temporary HOME/XDG directories writable; never run destructive lifecycle tests against the active installation. A sandbox must fail rather than fall back to unisolated execution. Changing `HOME` alone does not isolate checkout-relative files.
+
+Validate the manifest and QML, inspect shell logs and test the affected interaction in a running session when appropriate. An IPC response alone does not prove correct visual behavior. Native installation, update, removal and recovery still need verification on a disposable clean Omarchy system; do not treat manifest validation or simulated tests as proof of that lifecycle.
+
+## Reversible live testing
 
 The installed plugin is managed by Omarchy. Work in a separate Git checkout; do not edit the installed checkout directly, replace it with a symlink, or use the removed custom lifecycle scripts. Settings, accounts, keyring credentials and caches stay in their external XDG locations. Never place personal data or credentials in the source tree.
 
@@ -9,7 +39,7 @@ For live testing, first create a reviewable local commit on a development branch
 ```sh
 set -e
 plugin="$HOME/.config/omarchy/plugins/corner.bar"
-source_repo="$HOME/Projects/omarchy-corner"  # adjust to your separate checkout
+source_repo="/path/to/your/checkout"  # use your separate checkout
 branch="your-test-branch"
 git -C "$plugin" status --short --branch
 # Stop if it is dirty or not on the normal installed branch.
