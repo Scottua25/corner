@@ -123,7 +123,7 @@ class NoDrainRedirectHandler(urllib.request.HTTPRedirectHandler):
     http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
 
 
-# Every urlopen in this process (google-auth.py loads this file too) uses it.
+# Every urlopen in this process uses it.
 urllib.request.install_opener(urllib.request.build_opener(NoDrainRedirectHandler))
 
 
@@ -309,7 +309,6 @@ SYNC_CACHE_DIR = os.path.join(STATE_DIR, "sync-cache")
 KEYRING_MARK = "@keyring"
 KEYRING_APP = "omarchy-corner-calendar"
 CALENDAR_SECRET_FIELDS = ("username", "password", "jmapToken", "url", "caldavUrl", "jmapUrl", "managementUrl")
-GOOGLE_SECRET_FIELDS = ("client_id", "refresh_token", "client_secret")
 # Windowed queries read this far past the window, so a cached answer still
 # covers the window as it moves forward during the next days.
 SYNC_REFRESH_MARGIN = timedelta(days=7)
@@ -435,7 +434,7 @@ def save_calendars(calendars):
     write_secure_json(CONFIG_PATH, calendars, mode=0o600)
 
 
-def migrate_secrets_to_keyring(include_google=False):
+def migrate_secrets_to_keyring():
     """Move plaintext secrets of older configs into the keyring, once."""
     try:
         calendars = safe_load_json(CONFIG_PATH, max_bytes=MAX_CONFIG_BYTES)
@@ -449,15 +448,6 @@ def migrate_secrets_to_keyring(include_google=False):
                     changed = stash_secrets(c, CALENDAR_SECRET_FIELDS) or changed
             if changed:
                 write_secure_json(CONFIG_PATH, calendars, mode=0o600)
-        auth = safe_load_json(AUTH_FILE, max_bytes=MAX_CONFIG_BYTES) if include_google else None
-        if isinstance(auth, dict):
-            changed = stash_secrets(auth, GOOGLE_SECRET_FIELDS, secret_id="google")
-            if "access_token" in auth or "expires_at" in auth:
-                auth.pop("access_token", None)
-                auth.pop("expires_at", None)
-                changed = True
-            if changed:
-                write_secure_json(AUTH_FILE, auth, mode=0o600)
     except Exception as exc:
         raise RuntimeError("Credential store unavailable; secure migration failed") from exc
 
@@ -1071,7 +1061,6 @@ def rrule_occurrences(dtstart, rule, skip_to=None, stop_after=None):
     raise ValueError("Recurrence expansion exceeded the iteration limit")
 
 
-
 def expand_recurring_event(event, window_start, window_end):
     """
     Expands a recurring VEVENT within [window_start, window_end] (local wall time).
@@ -1475,20 +1464,8 @@ def _parse_ics(content, cal_info, window_start, window_end):
     return normalized
 
 
+# Retained only so an explicitly removed legacy account can delete its old metadata.
 AUTH_FILE = os.path.join(STATE_DIR, "google-auth.json")
-
-# Google answers "invalid_grant" when a refresh token can never be used again.
-# The usual cause is an OAuth app left in "Testing" publishing status: Google
-# expires those refresh tokens after 7 days, so the calendar silently drops
-# out about once a week. Publishing the app ("In production") stops that.
-GOOGLE_AUTH_STATUS_MISSING = "auth_required: connect Google with + in Settings"
-GOOGLE_AUTH_STATUS_EXPIRED = "auth_expired: Google login expired or revoked - reconnect in Settings"
-GOOGLE_AUTH_EXPIRED_HINT = (
-    "Google rejected the saved login (token expired or revoked). "
-    "Open the calendar panel and click Reconnect. If this happens every "
-    "week, publish your OAuth app (In production) in Google Cloud Console."
-)
-
 
 class _DBusWriter:
     """Little-endian D-Bus marshalling, just enough for Notify."""
@@ -1658,361 +1635,14 @@ def notify_command(payload):
     return {"status": "success" if sent else "error"}
 
 
-def _notify_desktop(title, body):
-    """Best-effort desktop notification; never raises, never blocks the sync."""
-    try:
-        dbus_notify(title, body, urgency=2)
-    except Exception:
-        pass
-
-
-def _record_google_refresh_error(auth_data, detail):
-    """Persist a permanent refresh failure so the UI can offer a reconnect."""
-    first_time = not auth_data.get("refresh_error")
-    auth_data["refresh_error"] = "invalid_grant"
-    auth_data["refresh_error_detail"] = str(detail)[:200]
-    auth_data["refresh_error_at"] = int(time.time())
-    auth_data.pop("access_token", None)
-    auth_data.pop("expires_at", None)
-    try:
-        write_secure_json(AUTH_FILE, auth_data, mode=0o600)
-    except Exception:
-        pass
-    if first_time:
-        _notify_desktop("Google Calendar disconnected", GOOGLE_AUTH_EXPIRED_HINT)
-
-
-def resolve_google_access_token():
-    """
-    Return (access_token, state, detail).
-
-    state is one of:
-      "ok"      - token usable
-      "missing" - no credentials saved yet (google-auth.py never run)
-      "revoked" - Google permanently rejected the refresh token (invalid_grant)
-      "error"   - transient failure (network, 5xx); credentials still valid
-    """
-    try:
-        auth_data = safe_load_json(AUTH_FILE, max_bytes=MAX_CONFIG_BYTES)
-    except Exception as exc:
-        return None, "error", f"cannot read auth file: {exc}"
-    if not auth_data:
-        return None, "missing", "no google-auth.json"
-
-    if auth_data.get("access_token") or any(isinstance(auth_data.get(f), str) and auth_data[f] not in ("", KEYRING_MARK) for f in GOOGLE_SECRET_FIELDS):
-        return None, "error", "Google credentials require secure migration"
-    now = time.time()
-
-    # auth_data is written back as is, so it keeps the keyring markers.
-    revealed = reveal_secrets(auth_data, GOOGLE_SECRET_FIELDS, secret_id="google")
-    refresh_token = revealed.get("refresh_token")
-    client_id = revealed.get("client_id")
-    client_secret = revealed.get("client_secret")
-    if not refresh_token or not client_id or not client_secret:
-        return None, "missing", "incomplete credentials"
-
-    url = "https://oauth2.googleapis.com/token"
-    payload = urllib.parse.urlencode({
-        "client_id": client_id,
-        "client_secret": client_secret,
-        "refresh_token": refresh_token,
-        "grant_type": "refresh_token",
-    }).encode("utf-8")
-    req = urllib.request.Request(url, data=payload, headers={"User-Agent": USER_AGENT})
-
-    try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            raw = safe_read_bytes(resp, max_bytes=MAX_API_BYTES)
-        data = json.loads(raw.decode("utf-8"))
-        access_token = data.get("access_token")
-        if not access_token:
-            return None, "error", "token endpoint returned no access_token"
-        # Access tokens stay in process memory, never in the auth file.
-        auth_data.pop("access_token", None)
-        auth_data.pop("expires_at", None)
-        auth_data["updated_at"] = int(now)
-        for key in ("refresh_error", "refresh_error_detail", "refresh_error_at"):
-            auth_data.pop(key, None)
-        try:
-            write_secure_json(AUTH_FILE, auth_data, mode=0o600)
-        except Exception:
-            pass
-        return access_token, "ok", ""
-    except urllib.error.HTTPError as exc:
-        body = ""
-        try:
-            body = safe_read_bytes(exc, max_bytes=64 * 1024).decode("utf-8", "replace")
-        except Exception:
-            pass
-        err_code = ""
-        err_desc = ""
-        try:
-            parsed = json.loads(body) if body else {}
-            err_code = str(parsed.get("error", ""))
-            err_desc = str(parsed.get("error_description", ""))
-        except Exception:
-            pass
-        if exc.code in (400, 401) and err_code in ("invalid_grant", "invalid_client", "unauthorized_client"):
-            detail = f"{err_code}: {err_desc}".strip(": ")
-            _record_google_refresh_error(auth_data, detail)
-            return None, "revoked", detail
-        return None, "error", f"HTTP {exc.code} {err_code or ''}".strip()
-    except Exception as exc:
-        return None, "error", str(exc) or exc.__class__.__name__
-
-
 # Why the last token lookup failed, for callers that only get None back.
-_LAST_GOOGLE_AUTH = {"state": "missing", "detail": ""}
-
-
-def get_google_access_token():
-    """Retrieve or refresh Google OAuth2 access token (None when unavailable)."""
-    try:
-        token, state, detail = resolve_google_access_token()
-    except Exception as exc:
-        token, state, detail = None, "error", str(exc) or exc.__class__.__name__
-    _LAST_GOOGLE_AUTH["state"] = state
-    _LAST_GOOGLE_AUTH["detail"] = detail
-    return token
-
-
-def google_auth_failure_status():
-    """Calendar status string explaining why get_google_access_token() returned None."""
-    return google_auth_status_string(_LAST_GOOGLE_AUTH["state"], _LAST_GOOGLE_AUTH["detail"])
-
-
-def google_auth_summary():
-    """Describe the saved Google login for the UI without touching the network."""
-    summary = {"authenticated": False, "state": "missing", "detail": ""}
-    try:
-        auth_d = safe_load_json(AUTH_FILE, max_bytes=MAX_CONFIG_BYTES)
-    except Exception:
-        return summary
-    if not auth_d or not (auth_d.get("refresh_token") and auth_d.get("client_id")):
-        return summary
-    if any(auth_d.get(f) != KEYRING_MARK for f in GOOGLE_SECRET_FIELDS):
-        summary["state"] = "unavailable"
-        return summary
-    revealed = reveal_secrets(auth_d, GOOGLE_SECRET_FIELDS, secret_id="google")
-    if any(not revealed.get(f) for f in GOOGLE_SECRET_FIELDS):
-        summary["state"] = "unavailable"
-        return summary
-    if auth_d.get("refresh_error"):
-        summary["state"] = "revoked"
-        summary["detail"] = str(auth_d.get("refresh_error_detail") or auth_d.get("refresh_error"))
-        summary["since"] = int(auth_d.get("refresh_error_at") or 0)
-        return summary
-    summary["authenticated"] = True
-    summary["state"] = "ok"
-    return summary
-
-
-def google_auth_status_string(state, detail):
-    if state == "missing":
-        return GOOGLE_AUTH_STATUS_MISSING
-    if state == "revoked":
-        return GOOGLE_AUTH_STATUS_EXPIRED
-    return f"error: Google token refresh failed ({detail or 'unknown'})"
-
-
-def google_list(url, params, access_token, timeout=15, max_pages=20):
-    """
-    Every item of a paginated Google Calendar list, following nextPageToken.
-    All pages together stay under MAX_ICAL_BYTES, the limit of one .ics feed:
-    invitations from anyone land in a Google calendar.
-    """
-    items, params, left = [], dict(params), MAX_ICAL_BYTES
-    for _ in range(max_pages):
-        req = urllib.request.Request(f"{url}?{urllib.parse.urlencode(params)}", headers={
-            "Authorization": f"Bearer {access_token}",
-            "User-Agent": USER_AGENT,
-        })
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = safe_read_bytes(resp, max_bytes=min(MAX_API_BYTES, left))
-        left -= len(raw)
-        data = json.loads(raw.decode("utf-8"))
-        items.extend(data.get("items", []))
-        params["pageToken"] = data.get("nextPageToken")
-        if not params["pageToken"]:
-            return items
-    raise ValueError(f"Google returned more than {max_pages} pages")
 
 
 def utc_window(window_start, window_end):
-    """The sync window's local-midnight edges in UTC; Google, JMAP and CalDAV all take UTC bounds."""
+    """The sync window's local-midnight edges in UTC for JMAP and CalDAV."""
     start = datetime.combine(window_start.date(), datetime.min.time()).astimezone(timezone.utc)
     end = datetime.combine(window_end.date() + timedelta(days=1), datetime.min.time()).astimezone(timezone.utc)
     return start, end
-
-
-def fetch_google_api_calendar(cal_info, window_start, window_end):
-    """Fetch events directly from Google Calendar API v3."""
-    name = cal_info.get("name", "Google Calendar")
-    cal_id = cal_info.get("googleCalendarId") or cal_info.get("calendarId")
-    if not cal_id:
-        return {"name": name, "color": cal_info.get("color", "#4A90E2"), "events": [], "status": "no_calendar_id", "count": 0}
-
-    access_token = get_google_access_token()
-    if not access_token:
-        return {
-            "name": name,
-            "color": cal_info.get("color", "#4A90E2"),
-            "events": [],
-            "status": google_auth_failure_status(),
-            "count": 0,
-        }
-
-    encoded_cal_id = urllib.parse.quote(cal_id, safe="")
-    time_min, time_max = (t.strftime("%Y-%m-%dT%H:%M:%SZ") for t in utc_window(window_start, window_end))
-    params = urllib.parse.urlencode({
-        "timeMin": time_min,
-        "timeMax": time_max,
-        "singleEvents": "true",
-        "orderBy": "startTime",
-        "maxResults": "250",
-    })
-
-    base_url = f"https://www.googleapis.com/calendar/v3/calendars/{encoded_cal_id}/events?{params}"
-
-    try:
-        # The list URL is the same all day, so its ETag lets Google answer
-        # 304 when nothing changed.
-        cache_path = sync_cache_path("google", cal_id)
-        cached = sync_cache_load(cache_path)
-        if cached.get("url") != base_url or not isinstance(cached.get("items"), list):
-            cached = {}
-
-        items = []
-        page_token = None
-        data = {}
-        # A page holds at most 250 events: follow nextPageToken (bounded). All
-        # pages together stay under MAX_ICAL_BYTES, the limit of one .ics feed:
-        # invitations from anyone land in a Google calendar.
-        left = MAX_ICAL_BYTES
-        for _ in range(20):
-            url = base_url
-            headers = {"Authorization": f"Bearer {access_token}", "User-Agent": USER_AGENT}
-            if page_token:
-                url += "&" + urllib.parse.urlencode({"pageToken": page_token})
-            elif cached.get("etag"):
-                headers["If-None-Match"] = cached["etag"]
-            req = urllib.request.Request(url, headers=headers)
-            try:
-                with urllib.request.urlopen(req, timeout=12) as resp:
-                    raw = safe_read_bytes(resp, max_bytes=min(MAX_API_BYTES, left))
-                    left -= len(raw)
-                    data = json.loads(raw.decode("utf-8"))
-                    etag = (getattr(resp, "headers", None) or {}).get("ETag")
-            except urllib.error.HTTPError as exc:
-                if exc.code != 304 or page_token:
-                    raise
-                items, data, etag = cached["items"], {"accessRole": cached.get("accessRole")}, None
-                break
-            items.extend(data.get("items", []))
-            page_token = data.get("nextPageToken")
-            if not page_token:
-                # Only a one-page answer is cached: its ETag covers all of it.
-                if etag and len(items) == len(data.get("items", [])):
-                    sync_cache_save(cache_path, {"url": base_url, "etag": etag, "items": items,
-                                                 "accessRole": data.get("accessRole")})
-                break
-
-        # Shared calendars can be read-only for this account.
-        writable = (data.get("accessRole") or "owner") in ("owner", "writer")
-        auto_translate = cal_info.get("translateKorean", False)
-        events = []
-
-        for item in items:
-            if item.get("status") == "cancelled":
-                continue
-
-            start_info = item.get("start", {})
-            end_info = item.get("end", {})
-
-            if "date" in start_info:
-                all_day = True
-                d_str = start_info["date"]
-                start_dt = datetime.strptime(d_str[:10], "%Y-%m-%d")
-                end_dt = datetime.strptime(end_info.get("date", d_str)[:10], "%Y-%m-%d") if "date" in end_info else start_dt + timedelta(days=1)
-            elif "dateTime" in start_info:
-                all_day = False
-                start_params = ["TZID=" + start_info["timeZone"]] if start_info.get("timeZone") else None
-                _, start_dt = parse_datetime_value(start_info["dateTime"], start_params)
-                if "dateTime" in end_info:
-                    end_params = ["TZID=" + end_info["timeZone"]] if end_info.get("timeZone") else None
-                    _, end_dt = parse_datetime_value(end_info["dateTime"], end_params)
-                else:
-                    end_dt = start_dt + timedelta(hours=1)
-            else:
-                continue
-
-            title = item.get("summary", "(Untitled Event)")
-            location = item.get("location", "")
-            description = item.get("description", "")
-
-            if auto_translate:
-                title = translate_korean_to_english(title)
-                location = translate_korean_to_english(location)
-
-            # Direct Google Meet link check
-            meeting_url = validate_meeting_url(item.get("hangoutLink") or "")
-            meeting_provider = "Google Meet" if meeting_url else ""
-
-            if not meeting_url:
-                conf_data = item.get("conferenceData", {})
-                for ep in conf_data.get("entryPoints", []):
-                    if ep.get("uri"):
-                        u = validate_meeting_url(ep.get("uri"))
-                        if u:
-                            meeting_url = u
-                            meeting_provider = "Google Meet" if "meet.google" in meeting_url else "Meeting"
-                            break
-
-            if not meeting_url:
-                meeting_url, meeting_provider = extract_meeting_info(location, description, title)
-
-            evt = {
-                "id": item.get("id", f"evt_{int(start_dt.timestamp())}"),
-                "title": title,
-                "location": location,
-                "description": description,
-                "calendar": cal_info.get("name", "Google Calendar"),
-                "calendarId": cal_id,
-                "calendarType": "google",
-                "writable": writable,
-                "color": cal_info.get("color", "#4A90E2"),
-                "all_day": all_day,
-                "start_dt": start_dt,
-                "end_dt": end_dt,
-                "date_key": start_dt.strftime("%Y-%m-%d"),
-                "meetingUrl": meeting_url or "",
-                "meetingProvider": meeting_provider or "",
-                "rrule": None,
-                "exdates": [],
-            }
-
-            multidays = expand_multiday_event(evt, window_start, window_end)
-            events.extend(multidays[:MAX_FEED_INSTANCES - len(events)])
-            if len(events) >= MAX_FEED_INSTANCES:
-                break
-
-        return {
-            "name": name,
-            "color": cal_info.get("color", "#4A90E2"),
-            "type": "google",
-            "writable": writable,
-            "events": events,
-            "status": "ok",
-            "count": len(events),
-        }
-    except Exception as e:
-        return {
-            "name": name,
-            "color": cal_info.get("color", "#4A90E2"),
-            "events": [],
-            "status": f"error: {str(e)}",
-            "count": 0,
-        }
 
 
 def fetch_calendar(cal_info, window_start, window_end):
@@ -2481,10 +2111,11 @@ def stable_calendar_id(cal_info):
 
 
 def fetch_calendar_item(cal_info, window_start, window_end):
+    if calendar_kind(cal_info) == "google":
+        raise ValueError("Legacy Google API calendars are unsupported; use an iCal subscription")
     fetcher = {
         "local": fetch_local_calendar,
         "jmap": fetch_jmap_calendar,
-        "google": fetch_google_api_calendar,
         "caldav": fetch_caldav_calendar,
     }.get(calendar_kind(cal_info), fetch_calendar)
     return fetcher(cal_info, window_start, window_end)
@@ -2778,142 +2409,6 @@ def update_local_event(cal_info, event_id, event_data):
             return {"status": "success", "id": event_id, "event": evt}
 
     return {"status": "error", "message": f"Event '{event_id}' not found in local calendar"}
-
-
-def google_events_url(cal_info):
-    """Events collection URL of a configured Google calendar plus a fresh access token."""
-    cal_id = cal_info.get("googleCalendarId") or cal_info.get("calendarId")
-    if not cal_id:
-        raise ValueError("Google calendar has no calendar ID configured")
-
-    access_token = get_google_access_token()
-    if not access_token:
-        auth_state = _LAST_GOOGLE_AUTH["state"]
-        if auth_state == "revoked":
-            raise ValueError("Google login expired or revoked: reconnect Google in Settings")
-        if auth_state == "error":
-            raise ValueError(f"Google token refresh failed: {_LAST_GOOGLE_AUTH['detail']}")
-        raise ValueError("Google authentication required: connect Google with + in Settings")
-
-    encoded_cal_id = urllib.parse.quote(cal_id, safe="")
-    return f"https://www.googleapis.com/calendar/v3/calendars/{encoded_cal_id}/events", access_token
-
-
-GOOGLE_READONLY_HINT = (
-    "Google only granted read access to this calendar. Reconnect Google "
-    "(the key button next to it in Settings) to allow adding and deleting events."
-)
-
-
-def google_request(method, url, access_token, body=None):
-    """One Google Calendar API call; returns the decoded JSON reply (or {})."""
-    headers = {"Authorization": f"Bearer {access_token}", "User-Agent": USER_AGENT}
-    data = None
-    if body is not None:
-        data = json.dumps(body).encode("utf-8")
-        headers["Content-Type"] = "application/json"
-    req = urllib.request.Request(url, data=data, headers=headers, method=method)
-    try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            raw = safe_read_bytes(resp, max_bytes=MAX_API_BYTES)
-    except urllib.error.HTTPError as exc:
-        if exc.code != 403:
-            raise
-        # 403 also covers rate limits, quotas and read-only calendars: only a
-        # login without the write scope is fixed by reconnecting.
-        try:
-            err = json.loads(safe_read_bytes(exc, max_bytes=MAX_API_BYTES).decode("utf-8")).get("error", {})
-        except Exception:
-            err = {}
-        reasons = {e.get("reason") for e in err.get("errors", []) if isinstance(e, dict)}
-        if "insufficientPermissions" in reasons:
-            raise ValueError(GOOGLE_READONLY_HINT) from exc
-        raise ValueError(f"Google refused the change: {err.get('message') or 'HTTP 403'}") from exc
-    return json.loads(raw.decode("utf-8")) if raw.strip() else {}
-
-
-def google_event_body(event_data, patch=False):
-    """
-    Google event resource for the panel's form fields.
-
-    A PATCH merges nested objects, so switching between timed and all-day has to
-    null out the other form of start/end, and emptied text fields are sent as ""
-    so they are cleared rather than left as they were.
-    """
-    title = str(event_data.get("title", "")).strip() or "(Untitled Event)"
-    location = str(event_data.get("location", "")).strip()
-    description = str(event_data.get("description", "")).strip()
-    all_day = bool(event_data.get("allDay", False))
-
-    start_val = str(event_data.get("start", "")).strip()
-    end_val = str(event_data.get("end", "")).strip()
-    if not start_val:
-        raise ValueError("Event must have a start date/time")
-
-    body = {"summary": title}
-    if description or patch:
-        body["description"] = description
-    if location or patch:
-        body["location"] = location
-
-    if all_day:
-        d_start = start_val[:10]
-        d_end = end_val[:10] if end_val else d_start
-        try:
-            end_dt = datetime.strptime(d_end, "%Y-%m-%d") + timedelta(days=1)
-            end_date_str = end_dt.strftime("%Y-%m-%d")
-        except Exception:
-            end_date_str = d_start
-        body["start"] = {"date": d_start}
-        body["end"] = {"date": end_date_str}
-        if patch:
-            for key in ("start", "end"):
-                body[key].update({"dateTime": None, "timeZone": None})
-    else:
-        start_dt = parse_iso_or_local(start_val)
-        if end_val:
-            end_dt = parse_iso_or_local(end_val)
-        else:
-            end_dt = start_dt + timedelta(hours=1)
-
-        body["start"] = {"dateTime": start_dt.astimezone().isoformat()}
-        body["end"] = {"dateTime": end_dt.astimezone().isoformat()}
-        tz_name = get_local_tz_name()
-        if tz_name:
-            body["start"]["timeZone"] = tz_name
-            body["end"]["timeZone"] = tz_name
-        if patch:
-            for key in ("start", "end"):
-                body[key]["date"] = None
-    return body
-
-
-def create_google_event(cal_info, event_data):
-    """Create an event on Google Calendar using Google Calendar API v3."""
-    url, access_token = google_events_url(cal_info)
-    body = google_event_body(event_data)
-    created_data = google_request("POST", url, access_token, body)
-    return {"status": "success", "id": created_data.get("id"), "event": created_data}
-
-
-def update_google_event(cal_info, event_id, event_data):
-    """
-    Patch an event on Google Calendar. Events are fetched with singleEvents, so
-    the id of a recurring occurrence changes that occurrence only.
-    """
-    url, access_token = google_events_url(cal_info)
-    body = google_event_body(event_data, patch=True)
-    encoded_evt_id = urllib.parse.quote(str(event_id), safe="")
-    updated = google_request("PATCH", f"{url}/{encoded_evt_id}", access_token, body)
-    return {"status": "success", "id": updated.get("id", event_id), "event": updated}
-
-
-def delete_google_event(cal_info, event_id):
-    """Delete an event from Google Calendar API v3."""
-    url, access_token = google_events_url(cal_info)
-    encoded_evt_id = urllib.parse.quote(str(event_id), safe="")
-    google_request("DELETE", f"{url}/{encoded_evt_id}", access_token)
-    return {"status": "success", "id": event_id}
 
 
 def jmap_session(cal_info, cached=None):
@@ -3546,7 +3041,6 @@ def update_caldav_event(cal_info, event_id, event_data):
     return {"status": "success", "id": event_id}
 
 
-
 CALDAV_PROPFIND = """<?xml version="1.0" encoding="utf-8"?>
 <d:propfind xmlns:d="DAV:" xmlns:c="{ns}"><d:prop>{props}</d:prop></d:propfind>"""
 
@@ -3650,7 +3144,6 @@ def create_event(event_data):
         "local": create_local_event,
         "jmap": create_jmap_event,
         "caldav": create_caldav_event,
-        "google": create_google_event,
     }.get(kind)
     if creator is None:
         raise ValueError(f"Calendar '{cal_info.get('name')}' is a read-only subscription feed and does not accept push events.")
@@ -3675,7 +3168,7 @@ def resolve_event_target(data, action):
 
     if str(event_id).startswith("loc_") or str(event_id).startswith("local_"):
         cal_type = "local"
-    if cal_type not in ("local", "jmap", "caldav", "google"):
+    if cal_type not in ("local", "jmap", "caldav"):
         raise ValueError(f"Calendar '{cal_target}' does not support event {action} (read-only feed).")
     return event_id, cal_info, cal_type
 
@@ -3687,7 +3180,6 @@ def delete_event(delete_data):
         "local": delete_local_event,
         "jmap": delete_jmap_event,
         "caldav": delete_caldav_event,
-        "google": delete_google_event,
     }[cal_type](cal_info, event_id)
     sync_all_events()
     return res
@@ -3701,7 +3193,6 @@ def update_event(event_data):
         "local": update_local_event,
         "jmap": update_jmap_event,
         "caldav": update_caldav_event,
-        "google": update_google_event,
     }[cal_type](cal_info, event_id, event_data)
     sync_all_events()
     return res
@@ -3747,14 +3238,6 @@ def get_writable_calendars():
                 "type": "caldav",
                 "color": c.get("color", "#4A90E2"),
                 "calendarId": c.get("caldavUrl", ""),
-                "writable": True,
-            })
-        elif c_type == "google":
-            writables.append({
-                "name": c.get("name", "Google Calendar"),
-                "type": "google",
-                "color": c.get("color", "#4285f4"),
-                "calendarId": c.get("googleCalendarId") or c.get("calendarId"),
                 "writable": True,
             })
 
@@ -4124,8 +3607,7 @@ def main():
                 print(json.dumps(content, ensure_ascii=False, indent=2))
                 sys.exit(0)
             elif arg == "--auth-status":
-                print(json.dumps(google_auth_summary()))
-                sys.exit(0)
+                raise ValueError("Google API authentication is unsupported; use an iCal subscription")
             elif arg in EVENT_COMMANDS:
                 try:
                     if len(sys.argv) > 2:

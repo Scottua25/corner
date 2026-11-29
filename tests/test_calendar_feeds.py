@@ -143,9 +143,13 @@ class CalendarFeedTest(unittest.TestCase):
             accounts = importlib.util.module_from_spec(account_spec)
             account_spec.loader.exec_module(accounts)
             config = Path(accounts.fe.CONFIG_PATH); config.parent.mkdir(parents=True)
-            config.write_text(json.dumps([{'name': 'Legacy', 'googleCalendarId': 'example', 'enabled': True}]))
-            with mock.patch.object(accounts.fe, 'fetch_google_api_calendar', side_effect=AssertionError('Google API called')):
+            original = [{'name': 'Legacy', 'googleCalendarId': 'example', 'enabled': True}]
+            config.write_text(json.dumps(original))
+            with mock.patch.object(accounts.fe.urllib.request, 'urlopen', side_effect=AssertionError('Network called')):
                 self.assertEqual(accounts.fe.sync_all_events()['status'], 'success')
+                with self.assertRaises(ValueError):
+                    accounts.fe.fetch_calendar_item(original[0], datetime.now(), datetime.now())
+            self.assertEqual(json.loads(config.read_text()), original)
 
 
 if __name__ == '__main__': unittest.main()

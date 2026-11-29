@@ -1,5 +1,4 @@
 import importlib.util
-import io
 import json
 import os
 from pathlib import Path
@@ -100,31 +99,6 @@ class CalendarAccountsTest(unittest.TestCase):
                 self.assertNotEqual(result['calendars'][0]['id'], result['calendars'][1]['id'])
                 self.assertEqual(module.fe.load_calendars()[0]['username'], 'private-user')
 
-    def test_google_refresh_uses_keyring_and_does_not_cache_tokens(self):
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {'XDG_CONFIG_HOME': tmp + '/config', 'XDG_STATE_HOME': tmp + '/state'}):
-            spec = importlib.util.spec_from_file_location('corner_google_refresh', SCRIPT)
-            module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(module)
-            auth = Path(module.fe.AUTH_FILE)
-            auth.parent.mkdir(parents=True)
-            auth.write_text(json.dumps({'client_id': '@keyring', 'client_secret': '@keyring', 'refresh_token': '@keyring'}))
-            values = {'client_id': 'test-client', 'client_secret': 'test-secret', 'refresh_token': 'test-refresh'}
-            def keyring(args, value=None):
-                return values.get(args[args.index('field') + 1]) if 'field' in args else ''
-            def response(request, timeout):
-                self.assertIn(b'client_id=test-client', request.data)
-                self.assertNotIn(b'%40keyring', request.data)
-                return io.BytesIO(b'{"access_token":"ephemeral-token"}')
-            with mock.patch.object(module.fe, '_secret_tool', side_effect=keyring), mock.patch.object(module.fe.urllib.request, 'urlopen', side_effect=response):
-                token, state, _ = module.fe.resolve_google_access_token()
-            self.assertEqual((token, state), ('ephemeral-token', 'ok'))
-            for secret in ('test-client', 'test-secret', 'test-refresh', 'ephemeral-token'):
-                self.assertNotIn(secret, auth.read_text())
-
-    def test_google_auth_refuses_command_line_secrets(self):
-        result = subprocess.run([sys.executable, str(ROOT / 'calendar_backend' / 'google-auth.py'), 'do-not-log-this'], text=True, capture_output=True, timeout=10)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertNotIn('do-not-log-this', result.stdout + result.stderr)
 
 
 if __name__ == '__main__':
