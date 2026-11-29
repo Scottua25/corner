@@ -41,13 +41,13 @@ Corner follows your Omarchy theme. See the [screenshot gallery](docs/SCREENSHOTS
 Corner is a native plugin for **Omarchy 4.5**. Install it through Omarchy's plugin manager using this repository URL:
 
 ```text
-https://github.com/Scottua25/omarchy-corner.git
+https://github.com/Scottua25/corner.git
 ```
 
 Or use the terminal:
 
 ```sh
-omarchy plugin add https://github.com/Scottua25/omarchy-corner.git
+omarchy plugin add https://github.com/Scottua25/corner.git
 omarchy plugin enable corner.bar
 ```
 

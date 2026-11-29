@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.0
 
 - Native Omarchy replacement bar with a persistent, theme-aware corner surface and no reserved screen space.
 - Four corner positions, configurable clock and workspace indicators, dashboard controls, tray access and embedded management panels.
