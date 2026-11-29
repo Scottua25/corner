@@ -41,6 +41,9 @@ assert.strictEqual(context.normalize({indicators: {persistent: false}}).external
 assert.strictEqual(context.normalize({indicators: {charging: false}}).externalPowerIndicator, false);
 assert.strictEqual(context.valid('indicators', 'charging', false), true);
 assert.strictEqual(context.valid('indicators', 'charging', 'false'), false);
+assert.strictEqual(context.normalize({}).showMedia, true);
+assert.strictEqual(context.normalize({controls: {showMedia: false}}).showMedia, false);
+assert.strictEqual(context.valid('controls', 'showMedia', true), true);
 assert.strictEqual(context.valid('controls', 'hidden', ['wifi', 'audio']), true);
 assert.strictEqual(context.valid('controls', 'hidden', ['wifi', 'wifi']), false);
 const qtList = { 0: 'calendar-id', length: 1 };

@@ -194,6 +194,7 @@ Item {
           }
           Toggle { label: "Weather card"; checked: root.preferences.showWeather; onChanged: value => root.change("controls", "showWeather", value) }
           Toggle { label: "Calendar card"; checked: root.preferences.showCalendar; onChanged: value => root.change("controls", "showCalendar", value) }
+          Toggle { label: "Media playback card"; checked: root.preferences.showMedia; onChanged: value => root.change("controls", "showMedia", value) }
           Toggle { label: "Caffeine indicator"; checked: root.preferences.caffeineIndicator; onChanged: value => root.change("indicators", "caffeine", value) }
           Toggle { label: "Do Not Disturb indicator"; checked: root.preferences.dndIndicator; onChanged: value => root.change("indicators", "dnd", value) }
           Toggle { label: "Mute indicator"; checked: root.preferences.muteIndicator; onChanged: value => root.change("indicators", "mute", value) }

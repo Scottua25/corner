@@ -55,7 +55,7 @@ Item {
     if (!settingsValid) return
     let next = JSON.parse(JSON.stringify(rawSettings))
     for (let key of ["position", "clockFormat", "dateFormat", "animations", "animationDuration", "hoverEnabled", "hoverExitDelay", "confirmPower"]) delete next[key]
-    let keys = { workspace: ["count", "orientation", "mode", "sidebarPosition"], controls: ["order", "hidden", "showWeather", "showCalendar"], calendar: ["enabled", "syncMinutes", "weekStart", "showUpcoming", "hiddenCalendars"], weather: ["enabled", "location", "units", "refreshMinutes"], indicators: ["persistent", "contextual", "caffeine", "dnd", "mute", "charging"] }
+    let keys = { workspace: ["count", "orientation", "mode", "sidebarPosition"], controls: ["order", "hidden", "showWeather", "showCalendar", "showMedia"], calendar: ["enabled", "syncMinutes", "weekStart", "showUpcoming", "hiddenCalendars"], weather: ["enabled", "location", "units", "refreshMinutes"], indicators: ["persistent", "contextual", "caffeine", "dnd", "mute", "charging"] }
     for (let group in keys) if (next[group] && typeof next[group] === "object" && !Array.isArray(next[group])) for (let key of keys[group]) delete next[group][key]
     if (JSON.stringify(next) === JSON.stringify(rawSettings)) return
     rawSettings = next; preferences = Settings.normalize(next); settingsDirty = true; if (!settingsConflict) settingsSave.restart()
@@ -89,6 +89,7 @@ Item {
   readonly property int barSize: 0
   readonly property var idle: shell ? shell.firstPartyServiceFor("omarchy.idle") : null
   readonly property var notifications: shell ? shell.firstPartyServiceFor("omarchy.notifications") : null
+  readonly property var mediaService: shell ? shell.firstPartyServiceFor("omarchy.media") : null
   readonly property var sink: Pipewire.defaultAudioSink
   readonly property var battery: UPower.displayDevice
   readonly property var adapter: Bluetooth.defaultAdapter
@@ -130,7 +131,7 @@ Item {
     function session(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].openSession() } }
     function settings(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "settings" } }
     function close(): void { for (let s of root.scopes) { s.closeAll() } }
-    function status(): string { return JSON.stringify({ build: root.manifest ? (root.manifest.cornerBuild || "") : "", screens: root.scopes.length, open: root.scopes.length ? root.scopes[0].pinned : false, weatherEnabled: root.preferences.weatherEnabled, weatherUpdated: root.scopes.length ? root.scopes[0].weather.updatedAt : 0, weatherFetching: root.scopes.length ? root.scopes[0].weather.fetching : false, view: root.scopes.length ? root.scopes[0].view : "", calendarEnabled: calendarBackend.enabled, calendarSyncing: calendarBackend.syncing, calendarLastSynced: calendarBackend.lastSynced, calendarDays: Object.keys(calendarBackend.eventsByDate).length, calendarUpcoming: !!calendarBackend.upcoming, calendarFailed: calendarBackend.failed, wifi: Networking.wifiEnabled, idleAvailable: !!root.idle, notificationsAvailable: !!root.notifications, sinkAvailable: !!root.sink, batteryAvailable: !!root.battery, externalPowerIndicator: root.scopes.length ? root.scopes[0].externalPowerIndicator : false, indicatorCharging: root.scopes.length ? root.scopes[0].indicatorCharging : false, batteryState: root.scopes.length ? root.scopes[0].power.powerState : "unavailable", batteryHealth: root.scopes.length ? root.scopes[0].power.batteryInfo.health : null, batteryChargeLimit: root.scopes.length ? root.scopes[0].power.batteryInfo.limit : null }) }
+    function status(): string { return JSON.stringify({ build: root.manifest ? (root.manifest.cornerBuild || "") : "", screens: root.scopes.length, open: root.scopes.length ? root.scopes[0].pinned : false, weatherEnabled: root.preferences.weatherEnabled, weatherUpdated: root.scopes.length ? root.scopes[0].weather.updatedAt : 0, weatherFetching: root.scopes.length ? root.scopes[0].weather.fetching : false, view: root.scopes.length ? root.scopes[0].view : "", calendarEnabled: calendarBackend.enabled, calendarSyncing: calendarBackend.syncing, calendarLastSynced: calendarBackend.lastSynced, calendarDays: Object.keys(calendarBackend.eventsByDate).length, calendarUpcoming: !!calendarBackend.upcoming, calendarFailed: calendarBackend.failed, wifi: Networking.wifiEnabled, idleAvailable: !!root.idle, notificationsAvailable: !!root.notifications, sinkAvailable: !!root.sink, batteryAvailable: !!root.battery, externalPowerIndicator: root.scopes.length ? root.scopes[0].externalPowerIndicator : false, indicatorCharging: root.scopes.length ? root.scopes[0].indicatorCharging : false, batteryState: root.scopes.length ? root.scopes[0].power.powerState : "unavailable", batteryHealth: root.scopes.length ? root.scopes[0].power.batteryInfo.health : null, batteryChargeLimit: root.scopes.length ? root.scopes[0].power.batteryInfo.limit : null, mediaVisible: root.scopes.length ? root.scopes[0].media.visible : false, mediaPlaying: root.scopes.length ? root.scopes[0].media.playing : false, mediaSessions: root.scopes.length ? root.scopes[0].media.sources.length : 0, mediaProgressActive: root.scopes.length ? root.scopes[0].media.progressActive : false, mediaArtworkRequested: root.scopes.length ? root.scopes[0].media.artworkRequested : false, mediaArtworkReady: root.scopes.length ? root.scopes[0].media.artworkReady : false }) }
   }
   SystemClock { id: clock; precision: SystemClock.Minutes }
   CalendarPanel.Backend { id: calendarBackend; enabled: root.preferences.calendarEnabled; syncMinutes: root.preferences.calendarSyncMinutes; hiddenCalendars: root.preferences.calendarHidden; clockFormat: root.preferences.clockFormat; dateFormat: root.preferences.dateFormat; now: clock.date }
@@ -144,6 +145,7 @@ Item {
       readonly property bool topEdge: root.effectiveCorner.startsWith("top-")
       readonly property var weather: weatherView
       readonly property var power: powerView
+      readonly property var media: mediaCard
       property bool pinned: false
       property bool hover: false
       property bool focusPrimed: false
@@ -372,6 +374,12 @@ Item {
                 }
                 Accessible.role: Accessible.Button; Accessible.name: "Open weather"
               }
+            }
+            MediaCard {
+              id: mediaCard
+              width: parent.width; active: scope.pinned && scope.view === "dashboard"
+              showMedia: root.preferences.showMedia; mediaService: root.mediaService
+              foreground: root.ink; accent: Commons.Color.accent; fontFamily: Commons.Style.font.family
             }
             Row {
               spacing: 8

@@ -12,6 +12,8 @@
 - The user has live-tested screen positioning and selected the four corners as the intended scope; top-center and bottom-center are intentionally excluded. The initial release targets one monitor.
 - The user has accepted the settings refinements through `6205390`, reporting that the settings and controls appear to function as intended.
 - Both performance optimization rounds have passed the user's live testing and are complete for the initial release. The baseline and focused validation are in [PERFORMANCE_AUDIT.md](PERFORMANCE_AUDIT.md).
+- Battery telemetry uses native power state and visibility-scoped sysfs reads; the independent external-power indicator and power panel passed initial live testing. Detailed telemetry currently uses the first present system battery.
+- The MPRIS media card provides artwork, capability-aware playback and seeking, and direct player selection. The user reports live source selection and playback handoff passed. Selection is passive; explicit Play requests pauses from other eligible players, while Pause affects only the selected player.
 - Installation now stages and validates managed release copies, records the previous bar, preserves external data, and supports rollback and confirmed data removal. Isolated lifecycle tests cover normal and failed updates, interruption, legacy migration and offline bar restoration; clean-system validation remains outstanding.
 - The current development machine's legacy rollback record is reconstructed from an older Island snapshot, not the verified original Corner backup. Its original bar selection cannot be proved; see HANDOFF before using it. A separate local recovery snapshot preserves the current installation and configuration without exporting keyring secrets.
 
