@@ -83,4 +83,28 @@ const external = {dbusName:'started-externally', isPlaying:true, canControl:true
 delayed.isPlaying = false;
 assert.strictEqual(M.handoffStatus([destination, delayed, external], transaction, false), 'ready');
 assert.deepStrictEqual(events, ['delayed.pause']);
+// Raise is preferred and never touches playback or starts a process.
+let opened = [];
+const raisable = {dbusName:'raisable', desktopEntry:'org.example.Player', canRaise:true, raise(){opened.push('raise')}, play(){opened.push('play')}};
+const windowA = {appId:'org.example.Player', activate(){opened.push('window')}};
+const windowB = {appId:'org.example.Player', activate(){opened.push('other')}};
+const top = w => ({wayland:w});
+assert.strictEqual(M.openMethod(raisable, [raisable], [top(windowA)]), 'raise');
+assert.strictEqual(M.openPlayer(raisable, [raisable], [top(windowA)]), true);
+assert.deepStrictEqual(opened, ['raise']);
+raisable.canRaise = false;
+assert.strictEqual(M.openMethod(raisable, [raisable], [top(windowA)]), 'window');
+assert.strictEqual(M.openPlayer(raisable, [raisable], [top(windowA)]), true);
+assert.deepStrictEqual(opened, ['raise', 'window']);
+assert.strictEqual(M.openMethod(raisable, [raisable], [top(windowA), top(windowB)]), '');
+assert.strictEqual(M.openMethod(raisable, [raisable, {desktopEntry:'org.example.Player.desktop'}], [top(windowA)]), '');
+assert.strictEqual(M.openMethod(raisable, [raisable], [top({appId:'terminal', activate(){}})]), '');
+assert.strictEqual(M.openMethod({canRaise:false}, [], [top(windowA)]), '');
+assert.strictEqual(M.openPlayer(raisable, [raisable], []), false);
+assert.deepStrictEqual(opened, ['raise', 'window']);
+// A terminal-based player can use an explicitly matching, unique window.
+const terminalPlayer = {desktopEntry:'terminal.desktop', canRaise:false};
+const terminal = {appId:'terminal', activate(){opened.push('terminal')}};
+assert.strictEqual(M.openPlayer(terminalPlayer, [terminalPlayer], [top(terminal)]), true);
+assert.strictEqual(opened.at(-1), 'terminal');
 console.log('Media session and metadata tests passed');

@@ -20,6 +20,8 @@ import "audio" as AudioPanel
 import "weather" as WeatherPanel
 import "calendar" as CalendarPanel
 import "Settings.js" as Settings
+import "WorkspaceApps.js" as WorkspaceApps
+import "BatteryWarning.js" as BatteryWarning
 
 Item {
   id: root
@@ -54,8 +56,8 @@ Item {
   function resetSettings() {
     if (!settingsValid) return
     let next = JSON.parse(JSON.stringify(rawSettings))
-    for (let key of ["position", "clockFormat", "dateFormat", "animations", "animationDuration", "hoverEnabled", "hoverExitDelay", "confirmPower"]) delete next[key]
-    let keys = { workspace: ["count", "orientation", "mode", "sidebarPosition"], controls: ["order", "hidden", "showWeather", "showCalendar", "showMedia"], calendar: ["enabled", "syncMinutes", "weekStart", "showUpcoming", "hiddenCalendars"], weather: ["enabled", "location", "units", "refreshMinutes"], indicators: ["persistent", "contextual", "caffeine", "dnd", "mute", "charging"] }
+    for (let key of ["position", "clockFormat", "dateFormat", "quickControlsScale", "idleClockSize", "animations", "animationDuration", "hoverEnabled", "hoverExitDelay", "confirmPower"]) delete next[key]
+    let keys = { workspace: ["count", "orientation", "mode", "sidebarPosition"], controls: ["order", "hidden", "showWeather", "showCalendar", "showMedia"], calendar: ["enabled", "syncMinutes", "weekStart", "showUpcoming", "hiddenCalendars"], weather: ["enabled", "location", "units", "refreshMinutes"], indicators: ["persistent", "contextual", "caffeine", "dnd", "mute", "charging", "lowBattery"] }
     for (let group in keys) if (next[group] && typeof next[group] === "object" && !Array.isArray(next[group])) for (let key of keys[group]) delete next[group][key]
     if (JSON.stringify(next) === JSON.stringify(rawSettings)) return
     rawSettings = next; preferences = Settings.normalize(next); settingsDirty = true; if (!settingsConflict) settingsSave.restart()
@@ -148,6 +150,12 @@ Item {
       readonly property var media: mediaCard
       property bool pinned: false
       property bool hover: false
+      property int previewWorkspace: -1
+      readonly property int displayedWorkspace: previewWorkspace > 0 ? previewWorkspace : (Hyprland.focusedWorkspace ? Hyprland.focusedWorkspace.id : -1)
+      readonly property var workspaceApps: pinned && view === "dashboard" ? WorkspaceApps.forWorkspace(Hyprland.toplevels.values, displayedWorkspace) : []
+      function workspaceHover(id, hovered) { if (hovered) { workspacePreviewExit.stop(); previewWorkspace = id } else if (previewWorkspace === id) workspacePreviewExit.restart() }
+      Timer { id: workspacePreviewExit; interval: 75; onTriggered: scope.previewWorkspace = -1 }
+      onViewChanged: if (view !== "dashboard") { workspacePreviewExit.stop(); previewWorkspace = -1 }
       property bool focusPrimed: false
       property var focusBaseline: null
       readonly property var workspaceIds: {
@@ -165,6 +173,7 @@ Item {
       readonly property bool batteryIndicator: root.preferences.contextualIndicators && !!root.battery && root.battery.ready && root.battery.isLaptopBattery && UPower.onBattery && root.battery.percentage <= 0.2
       readonly property bool externalPowerIndicator: root.preferences.externalPowerIndicator && !!root.battery && root.battery.ready && root.battery.isPresent && root.battery.isLaptopBattery && !UPower.onBattery
       readonly property bool indicatorCharging: externalPowerIndicator && root.battery.state === UPowerDeviceState.Charging
+      readonly property string boltState: BatteryWarning.state(!!root.battery && root.battery.ready && root.battery.isPresent && root.battery.isLaptopBattery, UPower.onBattery, !!root.battery && root.battery.state === UPowerDeviceState.Charging, root.battery ? root.battery.percentage : NaN, root.preferences.externalPowerIndicator, root.preferences.lowBatteryWarning)
       readonly property int indicatorCount: (awakeIndicator ? 1 : 0) + (dndIndicator ? 1 : 0) + (muteIndicator ? 1 : 0) + (batteryIndicator ? 1 : 0)
       property bool canSuspend: false
       property bool canHibernate: false
@@ -185,8 +194,9 @@ Item {
         command: ["bash", "-c", "if ! omarchy-sleep-disabled; then if ! omarchy-toggle-enabled suspend-off; then echo suspend; fi; if omarchy-hibernation-available; then echo hibernate; fi; fi"]
         stdout: StdioCollector { onStreamFinished: { scope.canSuspend = text.split(/\s+/).indexOf("suspend") >= 0; scope.canHibernate = text.split(/\s+/).indexOf("hibernate") >= 0 } }
       }
-      readonly property real idleHeight: Math.max(26, Math.ceil(heroClock.implicitHeight * (14 / 30)) + 8)
-      readonly property real idleWidth: Math.ceil(heroClock.implicitWidth * (14 / 30)) + 24
+      readonly property real quickFactor: Math.min(root.preferences.quickControlsScale / 100, win.width / (quickActions.implicitWidth + 24 + (muteIndicator ? 40 : 0)), win.height / 60)
+      readonly property real idleHeight: Math.max(26, Math.ceil(heroClock.implicitHeight * ((scope.pinned ? 14 : root.preferences.idleClockSize) / 30)) + 8)
+      readonly property real idleWidth: Math.ceil(heroClock.implicitWidth * ((scope.pinned ? 14 : root.preferences.idleClockSize) / 30)) + 24
       readonly property real toolHeight: view === "settings" ? settingsView.preferredContentHeight : view === "network" ? networkView.preferredContentHeight : view === "bluetooth" ? bluetoothView.preferredContentHeight : view === "power" ? powerView.preferredContentHeight : view === "weather" ? weatherView.preferredContentHeight : view === "calendar" ? calendarView.preferredContentHeight : audioView.preferredContentHeight
       property string view: "dashboard"
       function closeAll() { pinned = false; view = "dashboard"; resetMenu() }
@@ -230,8 +240,8 @@ Item {
           id: surface
           x: scope.leftEdge ? 0 : parent.width - width
           y: scope.topEdge ? 0 : parent.height - height
-          width: Math.min(win.width, scope.pinned ? (scope.view !== "dashboard" ? 480 : 440) : scope.hover ? quickActions.implicitWidth + 24 + (scope.muteIndicator ? 40 : 0) : scope.idleWidth + scope.indicatorCount * 26)
-          height: Math.min(win.height, scope.pinned ? (scope.view === "session" ? sessionContent.implicitHeight + 68 + (scope.topEdge ? 36 : 0) : scope.view !== "dashboard" ? Math.max(160, scope.toolHeight + 76 + (scope.topEdge ? 36 : 0)) : dashboardContents.implicitHeight + 70) : scope.hover ? 60 : scope.idleHeight)
+          width: Math.min(win.width, scope.pinned ? (scope.view !== "dashboard" ? 480 : 440) : scope.hover ? (quickActions.implicitWidth + 24 + (scope.muteIndicator ? 40 : 0)) * scope.quickFactor : scope.idleWidth + scope.indicatorCount * 26)
+          height: Math.min(win.height, scope.pinned ? (scope.view === "session" ? sessionContent.implicitHeight + 68 + (scope.topEdge ? 36 : 0) : scope.view !== "dashboard" ? Math.max(160, scope.toolHeight + 76 + (scope.topEdge ? 36 : 0)) : dashboardContents.implicitHeight + 70) : scope.hover ? 60 * scope.quickFactor : scope.idleHeight)
           topLeftRadius: !scope.leftEdge && !scope.topEdge ? Math.min(Commons.Style.cornerRadius, height / 2) : 0
           topRightRadius: scope.leftEdge && !scope.topEdge ? Math.min(Commons.Style.cornerRadius, height / 2) : 0
           bottomLeftRadius: !scope.leftEdge && scope.topEdge ? Math.min(Commons.Style.cornerRadius, height / 2) : 0
@@ -257,17 +267,18 @@ Item {
             Island.BarGlyph { visible: scope.muteIndicator; width: visible ? 24 : 0; glyph: "󰖁"; color: Commons.Color.accent; glyphFont: Commons.Style.font.family; Accessible.role: Accessible.Button; Accessible.name: "Unmute audio"; onClicked: if (root.sink && root.sink.audio) root.sink.audio.muted = false }
           }
           Island.BarGlyph {
-            x: scope.leftEdge ? parent.width - width - 8 : 8
-            y: scope.topEdge ? 18 : parent.height - height - 18
-            width: 24; visible: scope.hover && !scope.pinned && scope.muteIndicator && quickActions.opacity > 0.95
+            x: scope.leftEdge ? parent.width - width - 8 * scope.quickFactor : 8 * scope.quickFactor
+            y: scope.topEdge ? 18 * scope.quickFactor : parent.height - height - 18 * scope.quickFactor
+            width: 24 * scope.quickFactor; height: 24 * scope.quickFactor; size: Math.max(1, Math.round(14 * scope.quickFactor)); visible: scope.hover && !scope.pinned && scope.muteIndicator && quickActions.opacity > 0.95
             glyph: "󰖁"; color: Commons.Color.accent; glyphFont: Commons.Style.font.family
             Accessible.role: Accessible.Button; Accessible.name: "Unmute audio"
             onClicked: if (root.sink && root.sink.audio) root.sink.audio.muted = false
           }
           Island.QuickActions {
             id: quickActions
-            x: scope.leftEdge ? 12 : parent.width - width - 12
-            y: scope.topEdge ? 8 : parent.height - height - 8
+            x: scope.leftEdge ? 12 * scope.quickFactor : parent.width - (width + 12) * scope.quickFactor
+            y: scope.topEdge ? 8 * scope.quickFactor : parent.height - (height + 8) * scope.quickFactor
+            transformOrigin: Item.TopLeft; scale: scope.quickFactor
             cornerPosition: root.effectiveCorner; clockHidden: true; timeText: Qt.formatTime(clock.date, root.preferences.clockFormat)
             clockHovered: clockHit.containsMouse
             pct: root.battery ? root.battery.percentage : 0; hasBattery: !!root.battery && root.battery.ready
@@ -300,7 +311,7 @@ Item {
                   id: workspaceGrid
                   columns: root.preferences.workspaceOrientation === "vertical" ? 1 : scope.workspaceIds.length + 1; rowSpacing: 6; columnSpacing: 6
                   MiniButton { label: "󰀻"; tip: "Omarchy menu"; onClicked: { scope.pinned = false; root.menu() } }
-                  Repeater { model: scope.workspaceIds; MiniButton { required property int modelData; label: String(modelData); active: Hyprland.focusedMonitor && Hyprland.focusedMonitor.activeWorkspace && Hyprland.focusedMonitor.activeWorkspace.id === modelData; onClicked: { Hyprland.dispatch("hl.dsp.focus({ workspace = \"" + modelData + "\" })"); scope.pinned = false } } }
+                  Repeater { model: scope.workspaceIds; MiniButton { required property int modelData; label: String(modelData); onHoverChanged: function(hovered) { scope.workspaceHover(modelData, hovered) } active: Hyprland.focusedMonitor && Hyprland.focusedMonitor.activeWorkspace && Hyprland.focusedMonitor.activeWorkspace.id === modelData; onClicked: { Hyprland.dispatch("hl.dsp.focus({ workspace = \"" + modelData + "\" })"); scope.pinned = false } } }
                 }
               }
               MiniButton { anchors.right: parent.right; label: "󰐥"; tip: "Session power"; onClicked: scope.openSession() }
@@ -380,10 +391,39 @@ Item {
               width: parent.width; active: scope.pinned && scope.view === "dashboard"
               showMedia: root.preferences.showMedia; mediaService: root.mediaService
               foreground: root.ink; accent: Commons.Color.accent; fontFamily: Commons.Style.font.family
+              onDismissRequested: scope.closeAll()
             }
-            Row {
-              spacing: 8
-              Repeater { model: SystemTray.items; delegate: Item { required property var modelData; width: 24; height: 24; IconImage { anchors.centerIn: parent; width: 18; height: 18; source: modelData.icon } MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton; onClicked: function(mouse) { if (modelData.menu && (mouse.button === Qt.RightButton || modelData.onlyMenu)) { scope.resetMenu(); scope.trayItem = modelData; scope.trayMenu = modelData.menu } else modelData.activate() } } } }
+            Item {
+              width: parent.width; height: 24
+              Flickable {
+                id: workspaceIconRegion
+                anchors.left: parent.left
+                width: Math.max(0, Math.min(120, (parent.width - 8) / 2)); height: 24; clip: true
+                contentWidth: workspaceIcons.implicitWidth; contentHeight: 24; boundsBehavior: Flickable.StopAtBounds
+                Row {
+                  id: workspaceIcons; spacing: 4
+                  Repeater {
+                    model: scope.workspaceApps
+                    delegate: Item {
+                      required property string modelData
+                      width: 24; height: 24
+                      readonly property var entry: DesktopEntries.heuristicLookup(modelData)
+                      IconImage { id: workspaceIcon; anchors.centerIn: parent; width: 18; height: 18; source: Quickshell.iconPath(parent.entry && parent.entry.icon ? parent.entry.icon : parent.modelData, true) }
+                      Text { anchors.centerIn: parent; visible: workspaceIcon.status !== Image.Ready; text: "󰣆"; color: root.ink; font.family: Commons.Style.font.family; font.pixelSize: 15 }
+                      Accessible.role: Accessible.StaticText; Accessible.name: modelData
+                    }
+                  }
+                }
+              }
+              Flickable {
+                anchors.right: parent.right
+                width: Math.min(trayIcons.implicitWidth, Math.max(0, parent.width - workspaceIconRegion.width - 8)); height: 24; clip: true
+                contentWidth: trayIcons.implicitWidth; contentHeight: 24; boundsBehavior: Flickable.StopAtBounds
+                Row {
+                  id: trayIcons; spacing: 8
+                  Repeater { model: SystemTray.items; delegate: Item { required property var modelData; width: 24; height: 24; IconImage { anchors.centerIn: parent; width: 18; height: 18; source: modelData.icon } MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton; onClicked: function(mouse) { if (modelData.menu && (mouse.button === Qt.RightButton || modelData.onlyMenu)) { scope.resetMenu(); scope.trayItem = modelData; scope.trayMenu = modelData.menu } else modelData.activate() } } } }
+                }
+              }
             }
             ListView { visible: !!scope.trayMenu; width: parent.width; height: 100; clip: true; model: scope.submenuStack.length ? scope.submenuStack[scope.submenuStack.length - 1].children : menuOpener.children; delegate: Text { required property var modelData; width: ListView.view.width; height: 22; text: String(modelData.text || ""); textFormat: Text.PlainText; color: root.ink; font.pixelSize: 12; elide: Text.ElideRight; MouseArea { anchors.fill: parent; enabled: modelData.enabled && !modelData.isSeparator; onClicked: { if (modelData.hasChildren) scope.enterMenu(modelData); else { modelData.triggered(); scope.resetMenu(); scope.pinned = false } } } } }
               }
@@ -396,7 +436,7 @@ Item {
                   width: 28; clip: true; contentWidth: width; contentHeight: sidebarWorkspaces.implicitHeight; boundsBehavior: Flickable.StopAtBounds
                   Column {
                     id: sidebarWorkspaces; spacing: 6
-                    Repeater { model: scope.workspaceIds; MiniButton { required property int modelData; label: String(modelData); active: Hyprland.focusedMonitor && Hyprland.focusedMonitor.activeWorkspace && Hyprland.focusedMonitor.activeWorkspace.id === modelData; onClicked: { Hyprland.dispatch("hl.dsp.focus({ workspace = \"" + modelData + "\" })"); scope.pinned = false } } }
+                    Repeater { model: scope.workspaceIds; MiniButton { required property int modelData; label: String(modelData); onHoverChanged: function(hovered) { scope.workspaceHover(modelData, hovered) } active: Hyprland.focusedMonitor && Hyprland.focusedMonitor.activeWorkspace && Hyprland.focusedMonitor.activeWorkspace.id === modelData; onClicked: { Hyprland.dispatch("hl.dsp.focus({ workspace = \"" + modelData + "\" })"); scope.pinned = false } } }
                   }
                 }
                 MiniButton { id: sidebarPower; anchors.bottom: parent.bottom; label: "󰐥"; tip: "Session power"; onClicked: scope.openSession() }
@@ -547,13 +587,13 @@ Item {
             // of the animated surface; the selected corner stays fixed.
             property real progress: scope.hover && !scope.pinned ? 1 : 0
             Behavior on progress { NumberAnimation { duration: root.preferences.animations === "off" ? 0 : Commons.Style.duration(root.preferences.animationDuration); easing.type: Easing.OutCubic } }
-            readonly property real idleScale: 14 / 30
-            readonly property real quickScale: 20 / 30
+            readonly property real idleScale: (scope.pinned ? 14 : root.preferences.idleClockSize) / 30
+            readonly property real quickScale: 20 / 30 * scope.quickFactor
             readonly property real idleRight: 14
-            readonly property real quickRight: 12 + quickActions.implicitWidth - quickActions.clockX - quickActions.clockW
-            readonly property real quickLeft: 12 + quickActions.clockX
+            readonly property real quickRight: (12 + quickActions.implicitWidth - quickActions.clockX - quickActions.clockW) * scope.quickFactor
+            readonly property real quickLeft: (12 + quickActions.clockX) * scope.quickFactor
             readonly property real idleBottom: (scope.idleHeight - height * idleScale) / 2
-            readonly property real quickBottom: 8 + (44 - height * quickScale) / 2
+            readonly property real quickBottom: (8 + (44 - height * (20 / 30)) / 2) * scope.quickFactor
             readonly property real factor: idleScale + (quickScale - idleScale) * progress
             readonly property real rightOffset: idleRight + (quickRight - idleRight) * progress
             readonly property real bottomOffset: idleBottom + (quickBottom - idleBottom) * progress
@@ -561,14 +601,13 @@ Item {
             x: scope.leftEdge ? idleRight + (quickLeft - idleRight) * progress : surface.width - rightOffset - width * factor
             y: scope.topEdge ? bottomOffset : surface.height - bottomOffset - height * factor
           }
-          Text {
+          PowerBolt {
             id: chargingBolt
-            z: 2; visible: scope.externalPowerIndicator
+            z: 2; powerState: scope.boltState
+            cycleDuration: root.preferences.animations === "off" ? 0 : Commons.Style.duration(1000)
             x: scope.leftEdge ? heroClock.x - width - 3 : heroClock.x + heroClock.width * heroClock.factor + 3
             y: heroClock.y + heroClock.height * heroClock.factor / 2 - height / 2
-            text: ""; textFormat: Text.PlainText; color: scope.indicatorCharging ? "#ffb340" : "#30d158"
-            font.family: Commons.Style.font.family; font.pixelSize: 11
-            Accessible.name: scope.indicatorCharging ? "External power, battery charging" : "External power connected"
+            font.family: Commons.Style.font.family; font.pixelSize: Math.max(1, 11 * (1 + (scope.quickFactor - 1) * heroClock.progress))
           }
           Text {
             id: dashboardDate
@@ -576,7 +615,7 @@ Item {
             y: heroClock.y + heroClock.baselineOffset * heroClock.factor - baselineOffset
             text: clock.date.toLocaleDateString(Qt.locale(Commons.I18n.formatLocale), root.preferences.dateFormat)
             textFormat: Text.PlainText; color: root.ink; font.family: Commons.Style.font.family; font.pixelSize: 14; font.weight: Font.Bold; font.features: { "tnum": 1 }
-            width: Math.min(implicitWidth, Math.max(0, surface.width - scope.idleWidth - 88)); elide: scope.leftEdge ? Text.ElideRight : Text.ElideLeft; horizontalAlignment: scope.leftEdge ? Text.AlignLeft : Text.AlignRight
+            width: Math.min(implicitWidth, Math.max(0, surface.width - (Math.ceil(heroClock.implicitWidth * (14 / 30)) + 24) - 88)); elide: scope.leftEdge ? Text.ElideRight : Text.ElideLeft; horizontalAlignment: scope.leftEdge ? Text.AlignLeft : Text.AlignRight
             visible: scope.pinned && scope.view === "dashboard"
             MouseArea { anchors.fill: parent; onClicked: scope.view = "calendar" }
             Accessible.role: Accessible.Button; Accessible.name: "Open calendar, " + text
@@ -584,10 +623,10 @@ Item {
           MiniButton { x: scope.leftEdge ? parent.width - width - 16 : 16; y: scope.topEdge ? 6 : parent.height - height - 6; visible: scope.pinned && scope.view === "dashboard"; label: "⚙"; tip: "Settings"; onClicked: scope.view = "settings" }
           MouseArea {
             id: clockHit
-            width: scope.idleWidth + (quickActions.clockBoxWidth - scope.idleWidth) * heroClock.progress
-            height: scope.idleHeight + (44 - scope.idleHeight) * heroClock.progress
-            x: scope.leftEdge ? heroClock.progress * (12 + quickActions.controlX("clock")) : parent.width - width - heroClock.progress * (12 + quickActions.clockBoxRight)
-            y: scope.topEdge ? heroClock.progress * 8 : parent.height - height - heroClock.progress * 8
+            width: scope.idleWidth + (quickActions.clockBoxWidth * scope.quickFactor - scope.idleWidth) * heroClock.progress
+            height: scope.idleHeight + (44 * scope.quickFactor - scope.idleHeight) * heroClock.progress
+            x: scope.leftEdge ? heroClock.progress * (12 + quickActions.controlX("clock")) * scope.quickFactor : parent.width - width - heroClock.progress * (12 + quickActions.clockBoxRight) * scope.quickFactor
+            y: scope.topEdge ? heroClock.progress * 8 * scope.quickFactor : parent.height - height - heroClock.progress * 8 * scope.quickFactor
             enabled: !scope.pinned
             hoverEnabled: true; cursorShape: Qt.PointingHandCursor
             onEntered: { if (root.preferences.hoverEnabled) { hoverTransfer.stop(); scope.hover = true } }
@@ -596,7 +635,7 @@ Item {
           }
         }
         Item { id: keyFocus; focus: true; Keys.onEscapePressed: { if (scope.trayMenu) scope.backMenu(); else scope.closeAll() } }
-        Connections { target: scope; function onPinnedChanged() { scope.focusPrimed = false; focusPrime.stop(); if (scope.pinned) { scope.focusBaseline = Hyprland.activeToplevel; focusPrime.restart(); Qt.callLater(function() { keyFocus.forceActiveFocus() }) } else scope.focusBaseline = null } }
+        Connections { target: scope; function onPinnedChanged() { scope.focusPrimed = false; focusPrime.stop(); if (scope.pinned) { scope.focusBaseline = Hyprland.activeToplevel; focusPrime.restart(); Qt.callLater(function() { keyFocus.forceActiveFocus() }) } else { scope.focusBaseline = null; workspacePreviewExit.stop(); scope.previewWorkspace = -1 } } }
       }
     }
   }
@@ -606,13 +645,14 @@ Item {
     property string tip: ""
     property bool active: false
     signal clicked()
+    signal hoverChanged(bool hovered)
     width: 28; height: 28; radius: 4
     color: !enabled ? Qt.alpha(root.ink, 0.04) : m.pressed ? Qt.alpha(Commons.Color.accent, 0.55) : active ? Qt.alpha(Commons.Color.accent, m.containsMouse ? 0.45 : 0.3) : (m.containsMouse ? Qt.alpha(root.ink, 0.16) : Qt.alpha(root.ink, 0.06))
     opacity: enabled ? 1 : 0.4
     border.width: active ? 1 : 0
     border.color: Commons.Color.accent
     Text { anchors.centerIn: parent; text: btn.label; textFormat: Text.PlainText; color: root.ink; font.pixelSize: 15; font.family: Commons.Style.font.family }
-    MouseArea { id: m; anchors.fill: parent; hoverEnabled: true; onClicked: btn.clicked() }
+    MouseArea { id: m; anchors.fill: parent; hoverEnabled: true; onEntered: btn.hoverChanged(true); onExited: btn.hoverChanged(false); onClicked: btn.clicked() }
     Accessible.role: Accessible.Button
     Accessible.name: tip || label
   }

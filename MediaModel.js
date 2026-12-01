@@ -32,6 +32,36 @@ function artUrl(url) {
   var s = String(url || '')
   return /^(file:\/\/|https:\/\/)/i.test(s) ? s : ''
 }
+// Never start a process: use MPRIS Raise, or an unambiguous existing window.
+function desktopId(value) { return String(value || '').trim().replace(/\.desktop$/i, '').toLowerCase() }
+function playerWindow(player, players, toplevels) {
+  var id = desktopId(player && player.desktopEntry)
+  if (!id) return null
+  var matches = 0, i, window = null
+  for (i = 0; i < (players || []).length; i++) if (players[i] && desktopId(players[i].desktopEntry) === id) matches++
+  if (matches !== 1) return null
+  for (i = 0; i < (toplevels || []).length; i++) {
+    var t = toplevels[i], wayland = t && t.wayland
+    if (!wayland || wayland.parent || typeof wayland.activate !== 'function') continue
+    var appId = desktopId(wayland.appId || (t.lastIpcObject && t.lastIpcObject.class))
+    if (appId !== id) continue
+    if (window) return null
+    window = wayland
+  }
+  return window
+}
+function openMethod(player, players, toplevels) {
+  if (!player) return ''
+  if (player.canRaise && typeof player.raise === 'function') return 'raise'
+  return playerWindow(player, players, toplevels) ? 'window' : ''
+}
+function openPlayer(player, players, toplevels) {
+  var method = openMethod(player, players, toplevels)
+  if (method === 'raise') player.raise()
+  else if (method === 'window') playerWindow(player, players, toplevels).activate()
+  else return false
+  return true
+}
 function canAct(player, action) {
   if (!player || !player.canControl) return false
   if (action === 'previous') return !!player.canGoPrevious
@@ -92,4 +122,4 @@ function seek(player, fraction) {
   player.position = Math.max(0, Math.min(1, fraction)) * player.length
   return true
 }
-if (typeof module !== 'undefined') module.exports = { key: key, candidates: candidates, choose: choose, state: state, playerName: playerName, rows: rows, contains: contains, time: time, artUrl: artUrl, canAct: canAct, perform: perform, find: find, beginHandoff: beginHandoff, handoffStatus: handoffStatus, playSelected: playSelected, seek: seek }
+if (typeof module !== 'undefined') module.exports = { key: key, candidates: candidates, choose: choose, state: state, playerName: playerName, rows: rows, contains: contains, time: time, artUrl: artUrl, playerWindow: playerWindow, openMethod: openMethod, openPlayer: openPlayer, canAct: canAct, perform: perform, find: find, beginHandoff: beginHandoff, handoffStatus: handoffStatus, playSelected: playSelected, seek: seek }

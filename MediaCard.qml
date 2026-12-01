@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls
 import Quickshell
 import Quickshell.Widgets
+import Quickshell.Hyprland
 import Quickshell.Services.Mpris
 import qs.Commons as Commons
 import qs.Ui as Ui
@@ -17,6 +18,7 @@ Rectangle {
   property color accent: "white"
   property string fontFamily: "sans"
   property string selectedKey: ""
+  signal dismissRequested()
   property var handoff: null
   property double handoffDeadline: 0
   property string handoffMessage: ""
@@ -24,6 +26,7 @@ Rectangle {
   readonly property var sources: Model.candidates(players)
   readonly property var sourceRows: Model.rows(players)
   readonly property var player: Model.choose(players, selectedKey, mediaService ? mediaService.activePlayer : null)
+  readonly property bool canOpenPlayer: !!Model.openMethod(player, players, Hyprland.toplevels.values)
   readonly property bool playing: !!player && player.isPlaying
   readonly property bool progressActive: progressTimer.running
   readonly property bool artworkRequested: String(cover.url) !== ""
@@ -38,6 +41,16 @@ Rectangle {
   radius: 16
   color: Qt.alpha(foreground, 0.08)
 
+  function openSelectedPlayer() {
+    if (!canOpenPlayer || !player) return
+    const id = Model.key(player)
+    if (!id) return
+    dismissRequested()
+    Qt.callLater(function() {
+      const target = Model.find(card.players, id)
+      if (target) Model.openPlayer(target, card.players, Hyprland.toplevels.values)
+    })
+  }
   function samplePosition() {
     if (!active || !visible || !player || !player.positionSupported) { sampledPosition = -1; return }
     var p = Number(player.position)
@@ -105,7 +118,16 @@ Rectangle {
       url: card.active && card.visible && card.player ? Model.artUrl(card.player.trackArtUrl) : ""
     }
     Text { anchors.centerIn: parent; visible: cover.status !== Image.Ready; text: "󰝚"; textFormat: Text.PlainText; font.family: card.fontFamily; font.pixelSize: 23; color: card.accent }
+    Rectangle { anchors.fill: parent; radius: artwork.radius; color: Qt.alpha(card.foreground, artworkMouse.pressed ? 0.22 : 0.12); visible: artworkMouse.containsMouse }
+    MouseArea { id: artworkMouse; anchors.fill: parent; enabled: card.canOpenPlayer; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: card.openSelectedPlayer() }
+    Accessible.role: card.canOpenPlayer ? Accessible.Button : Accessible.NoRole
+    Accessible.name: card.canOpenPlayer ? "Open " + Model.playerName(card.player) : "Album artwork"
+    activeFocusOnTab: card.canOpenPlayer
+    Keys.onReturnPressed: card.openSelectedPlayer()
+    Keys.onEnterPressed: card.openSelectedPlayer()
+    Keys.onSpacePressed: card.openSelectedPlayer()
   }
+  Ui.PanelToolTip { visible: artworkMouse.containsMouse && card.active && card.canOpenPlayer; text: "Open " + Model.playerName(card.player); x: artwork.x; y: artwork.y + artwork.height + 4 }
   Column {
     x: 76; y: 9; width: Math.max(0, parent.width - 86 - (playerStrip.visible ? playerStrip.width + 6 : 0)); spacing: 2
     Text { width: parent.width; text: card.player && card.player.trackTitle ? card.player.trackTitle : "Unknown track"; textFormat: Text.PlainText; elide: Text.ElideRight; color: card.foreground; font.family: card.fontFamily; font.pixelSize: 13; font.bold: true }

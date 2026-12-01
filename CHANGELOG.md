@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.0
+
+- Added a configurable progressive low-battery warning beside the clock.
+- Added artwork activation for players supporting MPRIS Raise or an unambiguous existing application window.
+- Added live appearance settings for quick controls scale and idle clock size.
+- Added workspace application previews when hovering over workspace buttons.
+- Aligned the system tray to the dashboard's right edge while keeping workspace application icons on the left.
+
 ## 1.0.0
 
 - Native Omarchy replacement bar with a persistent, theme-aware corner surface and no reserved screen space.

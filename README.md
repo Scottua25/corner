@@ -29,10 +29,10 @@ Corner stays out of the way until you need something. Hover over the clock for q
 </p>
 
 - **System controls:** Wi-Fi, Bluetooth, audio, brightness, caffeine, Do Not Disturb, power profiles and system tray.
-- **Workspaces:** Horizontal or vertical layouts, with fixed or dynamic workspace counts.
+- **Workspaces:** Horizontal or vertical layouts, with fixed or dynamic workspace counts and application previews.
 - **Weather and calendar:** Current conditions, forecasts, upcoming events and multiple calendar subscriptions.
-- **Media:** Artwork, playback controls, seeking and direct selection between compatible media players.
-- **Battery:** Charging indicators, battery health, capacity and detailed power telemetry.
+- **Media:** Artwork, playback controls, seeking and direct selection between compatible media players. Click artwork to open a supported player's interface.
+- **Battery:** External-power and progressive low-battery indicators, battery health, capacity and detailed power telemetry.
 
 Corner follows your Omarchy theme. See the [screenshot gallery](docs/SCREENSHOTS.md) for the individual management panels and settings.
 
@@ -70,7 +70,7 @@ Your Corner preferences and calendar accounts are retained if you decide to rein
 
 ## Make it yours
 
-Click the gear icon in the dashboard to open Corner's settings. Change the corner position, clock format, workspace layout, visible controls and indicators, animation behavior and more without restarting your desktop.
+Click the gear icon in the dashboard to open Corner's settings. Change the corner position, clock format and size, quick-controls scale, workspace layout, visible controls and indicators, animation behavior and more without restarting your desktop.
 
 <p align="center">
   <img src="docs/assets/settings-appearance.webp" width="440" alt="Appearance settings with four corner positions and clock formatting">

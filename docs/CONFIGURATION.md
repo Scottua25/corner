@@ -4,9 +4,9 @@ Open the dashboard and select the gear in its footer to change Corner's settings
 
 ## Appearance and controls
 
-- **Appearance:** select any of the four corners, a 12- or 24-hour clock, and a date preset or custom Qt date format. A preview shows the current format.
-- **Workspaces:** choose horizontal or vertical indicators. The vertical sidebar can be placed on the left, right or automatically nearest the screen edge. Fixed mode shows one to ten workspaces; dynamic mode shows up to ten existing workspaces, including the active one.
-- **Controls:** show, hide and reorder dashboard controls. Weather, calendar and media cards have separate visibility switches. Caffeine, Do Not Disturb, mute and external-power indicators can be controlled individually.
+- **Appearance:** select any of the four corners, a 12- or 24-hour clock, idle clock size, quick-controls scale, and a date preset or custom Qt date format. Quick controls can be scaled from 25% to 200%; idle clock size is adjustable from 8 to 32 pixels. A preview shows the current format.
+- **Workspaces:** choose horizontal or vertical indicators. The vertical sidebar can be placed on the left, right or automatically nearest the screen edge. Fixed mode shows one to ten workspaces; dynamic mode shows up to ten existing workspaces, including the active one. Hover a workspace button to preview its applications in the tray row.
+- **Controls:** show, hide and reorder dashboard controls. Weather, calendar and media cards have separate visibility switches. Caffeine, Do Not Disturb, mute, external-power and low-battery indicators can be controlled individually.
 - **Behavior:** configure hover expansion, hover-exit delay, surface animation and its duration, and confirmation for logout, restart and shutdown. Animations also respect the system setting.
 
 Corner targets one monitor. Center positions, weather provider selection and configurable panel-dismissal behavior are not currently available.
@@ -33,7 +33,9 @@ Calendar operations use Python 3's standard library. Private feed URLs and remot
 
 The media card can be enabled separately in **Controls**. It follows MPRIS-compatible players, including paused sessions. Selecting a player only selects its controls. Pressing Play requests a pause from other playing sessions that advertise an explicit pause capability; if one does not confirm within 1.5 seconds, Corner does not start the selected player. Players offering only a toggle are skipped. Pause affects only the selected player. Available playback controls and seeking depend on the player; artwork supports local files and HTTPS.
 
-The power panel uses UPower and PowerProfiles for state and reads detailed telemetry from sysfs while the panel is open. It displays only values exposed by the hardware. Battery power flow is not total system power consumption, and detailed readings currently use the first present system battery. A charge limit is shown only when available; a stopped charge is identified as threshold holding only when the hardware confirms it. The optional bolt by the clock is amber while charging, green when connected to external power without charging, and hidden on battery or on systems without a battery.
+Clicking artwork opens the selected player when it supports MPRIS Raise. Otherwise, Corner can activate an existing window when exactly one player and one window share its application ID. Artwork is not clickable if neither method is available or the match is ambiguous. Corner does not launch a new player instance; some background and terminal players therefore cannot be opened from the card.
+
+The power panel uses UPower and PowerProfiles for state and reads detailed telemetry from sysfs while the panel is open. It displays only values exposed by the hardware. Battery power flow is not total system power consumption, and detailed readings currently use the first present system battery. A charge limit is shown only when available; a stopped charge is identified as threshold holding only when the hardware confirms it. The optional bolt by the clock is amber while charging and green when connected to external power without charging. An independently configurable low-battery warning blinks orange below 15%, alternates orange and red below 10%, and blinks red below 5%. Warnings remain steady when animations are disabled. The bolt is hidden when no battery is present.
 
 ## Files and privacy
 

@@ -43,12 +43,18 @@ Enable the media card in **Controls** and confirm that the application exposes a
 
 Selecting a player does not change playback. When Play is pressed in Corner, other playing sessions with explicit pause support are asked to pause first. If a player does not confirm within 1.5 seconds, Corner reports an error and does not start the selected session; pause that player separately and try again. Toggle-only players are skipped. Pressing Pause affects only the selected player.
 
+If artwork does not respond to clicks, the selected player may not support MPRIS Raise or have a uniquely identifiable open window. Open it using its usual interface. Corner does not start a new instance, and some background or terminal players cannot be activated from the card.
+
 ## Battery and device controls
 
-Missing battery fields generally mean that the hardware does not expose them through sysfs. Detailed readings use the first present system battery. A charge threshold is not inferred from percentage or charging speed, and battery flow is not total system consumption. The external-power indicator requires a battery and external power and can be enabled in **Controls**.
+Missing battery fields generally mean that the hardware does not expose them through sysfs. Detailed readings use the first present system battery. A charge threshold is not inferred from percentage or charging speed, and battery flow is not total system consumption. The external-power and low-battery indicators require a battery and have separate switches in **Controls**. Low-battery warnings appear below 15% while running on battery; they remain steady when animations are disabled.
 
 For unavailable Wi-Fi, Bluetooth, audio or brightness controls, check the corresponding device, service and Omarchy utilities. Bluetooth discovery must be requested in its panel; leaving the panel stops a scan started by Corner.
 
 ## Display and compatibility
 
 Corner targets a single monitor and supports the four screen corners. Center positions and multi-monitor operation are not supported release targets. For theme or display issues, verify the Omarchy and Hyprland session is running and test with animations enabled and disabled. If reporting a problem, describe the steps and relevant service errors; remove private calendar URLs, credentials and event details from any logs first.
+
+### Scrolling workspace moves when interacting with Corner
+
+Hyprland's scrolling layout can move to an underlying window when a layer surface such as Corner is clicked. This has been reported on Hyprland 0.56.2 and later versions. The [upstream discussion](https://github.com/hyprwm/Hyprland/discussions/13558) describes the behavior, and a [proposed fix](https://github.com/hyprwm/Hyprland/pull/17124) is awaiting review. Check the status of that fix and your installed Hyprland version when troubleshooting; no compositor configuration change is required by Corner. Pointer focus can also change as a normal consequence of your focus-follows-mouse settings.

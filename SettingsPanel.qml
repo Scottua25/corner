@@ -168,6 +168,14 @@ Item {
               }
             }
           }
+          Row { width: parent.width; spacing: 6
+            Input { width: Math.max(0, parent.width - resetQuickScale.width - 6); label: "Quick controls scale (%)"; numeric: true; minimum: 25; maximum: 200; value: String(root.preferences.quickControlsScale); onSubmitted: value => root.change("", "quickControlsScale", Number(value)) }
+            Press { id: resetQuickScale; anchors.bottom: parent.bottom; label: "Reset"; accessibleLabel: "Reset quick controls scale to 100 percent"; onClicked: root.change("", "quickControlsScale", 100) }
+          }
+          Row { width: parent.width; spacing: 6
+            Input { width: Math.max(0, parent.width - resetIdleSize.width - 6); label: "Idle clock size (px)"; numeric: true; minimum: 8; maximum: 32; value: String(root.preferences.idleClockSize); onSubmitted: value => root.change("", "idleClockSize", Number(value)) }
+            Press { id: resetIdleSize; anchors.bottom: parent.bottom; label: "Reset"; accessibleLabel: "Reset idle clock size to 14 pixels"; onClicked: root.change("", "idleClockSize", 14) }
+          }
           Choice { label: "Clock"; values: ["h:mm AP", "HH:mm"]; labels: ["12-hour", "24-hour"]; current: root.preferences.clockFormat; onChanged: value => root.change("", "clockFormat", value) }
           Choice { label: "Date preset"; values: ["ddd, MMM d", "dddd, MMMM d", "yyyy-MM-dd", "M/d/yyyy"]; labels: ["Short", "Long", "ISO", "Numeric"]; current: root.preferences.dateFormat; onChanged: value => root.change("", "dateFormat", value) }
           Input { id: dateFormatInput; label: "Custom Qt date format"; dateFormat: true; value: root.preferences.dateFormat; onSubmitted: value => root.change("", "dateFormat", value) }
@@ -198,6 +206,7 @@ Item {
           Toggle { label: "Caffeine indicator"; checked: root.preferences.caffeineIndicator; onChanged: value => root.change("indicators", "caffeine", value) }
           Toggle { label: "Do Not Disturb indicator"; checked: root.preferences.dndIndicator; onChanged: value => root.change("indicators", "dnd", value) }
           Toggle { label: "Mute indicator"; checked: root.preferences.muteIndicator; onChanged: value => root.change("indicators", "mute", value) }
+          Toggle { label: "Low-battery warning"; checked: root.preferences.lowBatteryWarning; onChanged: value => root.change("indicators", "lowBattery", value) }
           Toggle { label: "External power indicator"; checked: root.preferences.externalPowerIndicator; onChanged: value => root.change("indicators", "charging", value) }
           Toggle { label: "Battery indicators"; checked: root.preferences.contextualIndicators; onChanged: value => root.change("indicators", "contextual", value) }
         }

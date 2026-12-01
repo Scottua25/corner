@@ -17,7 +17,10 @@ Run the focused automated checks appropriate to a change:
 ```sh
 omarchy plugin validate .
 node tests/test_settings.js
+node tests/test_workspace_apps.js
 node tests/test_battery.js
+node tests/test_battery_warning.js
+/usr/lib/qt6/bin/qmltestrunner -input tests/tst_powerbolt.qml -platform offscreen
 node tests/test_media.js
 TZ=America/New_York node tests/test_event_url.js
 python3 -m unittest discover -s tests -p 'test_calendar*.py' -v
@@ -27,6 +30,8 @@ python3 -m py_compile calendar_backend/fetch-events.py calendar_backend/accounts
 Calendar tests use temporary XDG directories and disposable events. For stronger isolation, run them with the real home and user runtime hidden, a read-only host filesystem and an isolated network. All installation, removal and purge tests must use that fail-closed filesystem, PID and network isolation with only a temporary checkout and temporary HOME/XDG directories writable; never run destructive lifecycle tests against the active installation. A sandbox must fail rather than fall back to unisolated execution. Changing `HOME` alone does not isolate checkout-relative files.
 
 Validate the manifest and QML, inspect shell logs and test the affected interaction in a running session when appropriate. An IPC response alone does not prove correct visual behavior. Native installation, update, removal and recovery still need verification on a disposable clean Omarchy system; do not treat manifest validation or simulated tests as proof of that lifecycle.
+
+Run `qml6 tools/BatteryWarningPreview.qml` to preview simulated battery states, visibility settings, corner positions and scale values. The preview uses the indicator component without reading or changing system battery state. Its surrounding surface is illustrative; verify final placement in Corner as well.
 
 ## Reversible live testing
 

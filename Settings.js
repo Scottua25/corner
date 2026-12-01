@@ -20,12 +20,12 @@ function valid(group, key, value) {
   var path = group ? group + "." + key : key
   var enums = { position: ["top-left", "top-right", "bottom-left", "bottom-right"], clockFormat: ["h:mm AP", "HH:mm"], animations: ["system", "off"], "workspace.orientation": ["horizontal", "vertical"], "workspace.sidebarPosition": ["automatic", "left", "right"], "workspace.mode": ["fixed", "dynamic"], "weather.units": ["system", "metric", "imperial"], "calendar.weekStart": ["locale", "monday", "sunday"] }
   if (enums[path]) return enums[path].indexOf(value) >= 0
-  if (["hoverEnabled", "confirmPower", "controls.showWeather", "controls.showCalendar", "controls.showMedia", "weather.enabled", "calendar.enabled", "calendar.showUpcoming", "indicators.persistent", "indicators.contextual", "indicators.caffeine", "indicators.dnd", "indicators.mute", "indicators.charging"].indexOf(path) >= 0) return typeof value === "boolean"
+  if (["hoverEnabled", "confirmPower", "controls.showWeather", "controls.showCalendar", "controls.showMedia", "weather.enabled", "calendar.enabled", "calendar.showUpcoming", "indicators.persistent", "indicators.contextual", "indicators.caffeine", "indicators.dnd", "indicators.mute", "indicators.charging", "indicators.lowBattery"].indexOf(path) >= 0) return typeof value === "boolean"
   if (path === "dateFormat") return validDateFormat(value)
   if (path === "weather.location") return typeof value === "string" && value.length <= 160
   if (path === "controls.order" || path === "controls.hidden") return Array.isArray(value) && value.every(function(x, i) { return ["wifi", "bluetooth", "caffeine", "dnd", "battery", "audio"].indexOf(x) >= 0 && value.indexOf(x) === i })
   if (path === "calendar.hiddenCalendars") return Array.isArray(value) && value.length <= 50 && value.every(function(x, i) { return typeof x === "string" && x.length > 0 && x.length <= 128 && value.indexOf(x) === i })
-  var ranges = { "workspace.count": [1, 10], "weather.refreshMinutes": [5, 1440], "calendar.syncMinutes": [5, 1440], animationDuration: [0, 500], hoverExitDelay: [0, 2000] }
+  var ranges = { quickControlsScale: [25, 200], idleClockSize: [8, 32], "workspace.count": [1, 10], "weather.refreshMinutes": [5, 1440], "calendar.syncMinutes": [5, 1440], animationDuration: [0, 500], hoverExitDelay: [0, 2000] }
   return !!ranges[path] && Number.isInteger(value) && value >= ranges[path][0] && value <= ranges[path][1]
 }
 function normalize(raw) {
@@ -34,7 +34,7 @@ function normalize(raw) {
   function idsOnly(list) { return Array.isArray(list) ? list.filter(function(x, i) { return ids.indexOf(x) >= 0 && list.indexOf(x) === i }) : [] }
   var count = Number(w.count), format = string(v.clockFormat, "h:mm AP", 80);
   return {
-    version: 1, clockFormat: format || "h:mm AP", dateFormat: string(v.dateFormat, "ddd, MMM d", 120) || "ddd, MMM d",
+    version: 1, idleClockSize: Number.isInteger(Number(v.idleClockSize)) && Number(v.idleClockSize) >= 8 && Number(v.idleClockSize) <= 32 ? Number(v.idleClockSize) : 14, quickControlsScale: Number.isInteger(Number(v.quickControlsScale)) && Number(v.quickControlsScale) >= 25 && Number(v.quickControlsScale) <= 200 ? Number(v.quickControlsScale) : 100, clockFormat: format || "h:mm AP", dateFormat: string(v.dateFormat, "ddd, MMM d", 120) || "ddd, MMM d",
     position: oneOf(v.position === "top-center" ? "top-right" : v.position === "bottom-center" ? "bottom-right" : v.position === "middle-left" ? "bottom-left" : v.position === "middle-right" ? "bottom-right" : v.position, ["top-left", "top-right", "bottom-left", "bottom-right"], "bottom-right"),
     workspaceCount: Number.isInteger(count) && count >= 1 && count <= 10 ? count : 5,
     workspaceOrientation: oneOf(w.orientation, ["horizontal", "vertical"], "horizontal"),
@@ -54,6 +54,7 @@ function normalize(raw) {
     dndIndicator: typeof indicators.dnd === "boolean" ? indicators.dnd : indicators.persistent !== false,
     muteIndicator: typeof indicators.mute === "boolean" ? indicators.mute : indicators.persistent !== false,
     externalPowerIndicator: indicators.charging !== false,
+    lowBatteryWarning: indicators.lowBattery !== false,
     contextualIndicators: typeof indicators.contextual === "boolean" ? indicators.contextual : true,
     animations: oneOf(v.animations, ["system", "off"], "system"),
     animationDuration: Number.isInteger(Number(v.animationDuration)) && Number(v.animationDuration) >= 0 && Number(v.animationDuration) <= 500 ? Number(v.animationDuration) : 220,
