@@ -22,6 +22,8 @@ node tests/test_battery.js
 node tests/test_battery_warning.js
 /usr/lib/qt6/bin/qmltestrunner -input tests/tst_powerbolt.qml -platform offscreen
 node tests/test_media.js
+node tests/test_weather_model.js
+python3 -m unittest tests/test_weather_fetch.py -v
 TZ=America/New_York node tests/test_event_url.js
 python3 -m unittest discover -s tests -p 'test_calendar*.py' -v
 python3 -m py_compile calendar_backend/fetch-events.py calendar_backend/accounts.py calendar_backend/web_calendar.py
@@ -56,14 +58,18 @@ omarchy plugin validate "$stage"
 rm -rf -- "$stage"  # only the temporary directory just created above
 git -C "$plugin" switch --detach FETCH_HEAD
 omarchy-shell shell rescanPlugins
+omarchy-restart-shell
 ```
 
-Test the live UI and shell logs. The checkout is detached during this test, so do not use native updates until it has been restored. When finished, with a clean installed checkout, switch back to the recorded branch (normally `master`) and rescan:
+`omarchy-shell shell rescanPlugins` re-evaluates plugin registrations, but Qt 6's `QQmlEngine` can retain previously compiled QML and JavaScript components at the same file URL (`Qt.clearComponentCache` is unavailable from QML JS). Running `omarchy-restart-shell` reliably reloads the shell process so modified QML and JS files take effect; do not run it while the session is locked.
+
+Test the live UI and shell logs. The checkout is detached during this test, so do not use native updates until it has been restored. When finished, with a clean installed checkout, switch back to the recorded branch (normally `master`), rescan and restart the shell:
 
 ```sh
 git -C "$plugin" switch master  # use the recorded branch if different
 omarchy-shell shell rescanPlugins
+omarchy-restart-shell
 omarchy plugin update corner.bar
 ```
 
-This workflow changes plugin files but not external user data. It assumes the original branch still points to the recorded revision and that the test commit is compatible. The staged manifest validation is not a complete runtime compatibility test. Keep an independent local snapshot for recovery; `rescanPlugins` is not proof of successful interactive loading. If a test does not load, switch back immediately and rescan; if the shell itself is unavailable, restore the recorded branch and restart the Omarchy shell using its standard controls. Do not reset or discard a dirty checkout. Native updates fetch the remote default HEAD, not this local test branch; restore the normal branch before updating. Obtain explicit authorization before committing or pushing when required by the task.
+This workflow changes plugin files but not external user data. It assumes the original branch still points to the recorded revision and that the test commit is compatible. The staged manifest validation is not a complete runtime compatibility test. Keep an independent local snapshot for recovery; `rescanPlugins` alone is not proof that updated QML/JS files replaced cached components in memory or loaded cleanly. If a test does not load, switch back immediately and run `omarchy-shell shell rescanPlugins` followed by `omarchy-restart-shell` (or restore the recorded branch and restart the Omarchy shell using its standard controls if the shell is unavailable). Do not reset or discard a dirty checkout. Native updates fetch the remote default HEAD, not this local test branch; restore the normal branch before updating. Obtain explicit authorization before committing or pushing when required by the task.

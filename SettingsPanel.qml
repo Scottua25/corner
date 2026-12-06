@@ -6,7 +6,7 @@ import "Settings.js" as Settings
 Item {
   id: root
   property var preferences: ({})
-  property string version: "1.0.0"
+  property string version: "1.1.1"
   property date previewTime: new Date()
   property string errorText: ""
   property bool settingsValid: true

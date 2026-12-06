@@ -23,7 +23,7 @@ Panel {
   property bool lastFailure: false
   property int nextRefreshDelay: 1800000
   property double nowMs: Date.now()
-  readonly property bool fetching: forecastProc.running || dailyForecastProc.running || locationProc.running
+  readonly property bool fetching: forecastProc.busy || dailyForecastProc.busy || locationProc.busy
   readonly property bool stale: updatedAt > 0 && (lastFailure || nowMs - updatedAt >= refreshMinutes * 60000)
   readonly property string updatedLabel: !weatherEnabled ? "Updates disabled" : updatedAt ? (stale ? "Stale · " : "Updated ") + Qt.formatTime(new Date(updatedAt), cornerClockFormat) : "Not updated"
   Timer { interval: 60000; repeat: true; running: root.weatherEnabled && root.displayActive; onTriggered: root.nowMs = Date.now() }
@@ -32,7 +32,7 @@ Panel {
     if (weatherEnabled) startupRefresh.restart()
     else {
       startupRefresh.stop(); refreshTimer.stop(); forecastRetryTimer.stop(); dailyForecastRetryTimer.stop(); geocodeDebounce.stop()
-      forecastProc.running = false; dailyForecastProc.running = false; locationProc.running = false; geocodeProc.running = false
+      forecastProc.cancel(); dailyForecastProc.cancel(); locationProc.cancel(); geocodeProc.cancel()
       detectingLocation = false
       if (editingLocation) cancelEditingLocation()
     }
@@ -158,9 +158,30 @@ Panel {
     if (savingLocation) savingLocationQueryStarted = true
     forecastRetries = 0
     dailyForecastRetries = 0
-    forecastProc.running = false
-    dailyForecastProc.running = false
+    forecastProc.cancel()
+    dailyForecastProc.cancel()
     if (weatherEnabled) startupRefresh.restart()
+  }
+
+  property string wttrBaseUrl: "https://wttr.in/"
+  property string openMeteoForecastBaseUrl: "https://api.open-meteo.com/v1/forecast"
+  property string openMeteoGeocodeBaseUrl: "https://geocoding-api.open-meteo.com/v1/search"
+  property string locationServiceUrl: "https://geo.omarchy.org/"
+  property int wttrTimeoutSeconds: 10
+  property int openMeteoTimeoutSeconds: 5
+  property int geocodeTimeoutSeconds: 5
+  property int locationTimeoutSeconds: 4
+  property string curlBinary: "curl"
+  property string curlSupportState: "unknown"
+  onCurlBinaryChanged: {
+    curlVersionProc.cancelCheck()
+    curlSupportState = "unknown"
+  }
+
+  function ensureCurlChecked() {
+    if (curlSupportState !== "unknown") return
+    curlSupportState = "checking"
+    curlVersionProc.startCheck()
   }
 
   property int forecastRetries: 0
@@ -180,8 +201,8 @@ Panel {
 
   // wttr's current conditions when available; open-meteo's (bundled with the
   // much faster daily forecast fetch) fill the hero while wttr is in flight.
-  readonly property bool hasConfiguredCoordinates: !isNaN(parseFloat(String(configuredLocationState.latitude))) && !isNaN(parseFloat(String(configuredLocationState.longitude)))
-  readonly property bool hasCoordinates: !isNaN(parseFloat(String(locationState.latitude))) && !isNaN(parseFloat(String(locationState.longitude)))
+  readonly property bool hasConfiguredCoordinates: Model.parseCoordinate(configuredLocationState.latitude, -90, 90) !== null && Model.parseCoordinate(configuredLocationState.longitude, -180, 180) !== null
+  readonly property bool hasCoordinates: Model.parseCoordinate(locationState.latitude, -90, 90) !== null && Model.parseCoordinate(locationState.longitude, -180, 180) !== null
   readonly property var openMeteoCurrent: Model.openMeteoCurrentCondition(dailyForecastReport)
   readonly property var current: (hasCoordinates && openMeteoCurrent) ? openMeteoCurrent : ((report && report.current_condition && report.current_condition[0]) ? report.current_condition[0] : openMeteoCurrent)
   readonly property var areaInfo: report && report.nearest_area && report.nearest_area[0] ? report.nearest_area[0] : null
@@ -206,6 +227,11 @@ Panel {
     return Commons.I18n.formatNumber(value)
   }
 
+  function startForecast() {
+    if (!weatherEnabled || forecastProc.busy) return
+    forecastProc.startUrl(wttrBaseUrl + root.locationQuery + "?format=j1")
+  }
+
   function refresh() {
     if (!weatherEnabled || fetching) return
     forecastRetryTimer.stop(); dailyForecastRetryTimer.stop()
@@ -218,7 +244,7 @@ Panel {
     // rather than have wttr.in look this machine up. Its answer, or its
     // failure, refreshes again.
     if (detectingLocation && locationQuery === "") return
-    if (!forecastProc.running) forecastProc.running = true
+    startForecast()
     // With coordinates this fetches open-meteo right away — no need to wait
     // for the slow wttr response. Without them it's a no-op until wttr
     // reports the area.
@@ -226,33 +252,32 @@ Panel {
   }
 
   function detectLocation() {
-    if (!weatherEnabled || locationProc.running) return
+    if (!weatherEnabled || locationProc.busy) return
     detectingLocation = true
-    locationProc.running = true
+    locationProc.startUrl(locationServiceUrl)
   }
 
   function refreshDailyForecast(sourceReport) {
-    if (!weatherEnabled || dailyForecastProc.running) return
+    if (!weatherEnabled || dailyForecastProc.busy) return
 
-    var lat = parseFloat(String(root.locationState.latitude))
-    var lon = parseFloat(String(root.locationState.longitude))
-    if (isNaN(lat) || isNaN(lon)) {
+    var lat = Model.parseCoordinate(root.locationState.latitude, -90, 90)
+    var lon = Model.parseCoordinate(root.locationState.longitude, -180, 180)
+    if (lat === null || lon === null) {
       var area = sourceReport && sourceReport.nearest_area && sourceReport.nearest_area[0] ? sourceReport.nearest_area[0] : root.areaInfo
       if (!area) return
-      lat = parseFloat(String(area.latitude || ""))
-      lon = parseFloat(String(area.longitude || ""))
+      lat = Model.parseCoordinate(area.latitude, -90, 90)
+      lon = Model.parseCoordinate(area.longitude, -180, 180)
     }
-    if (isNaN(lat) || isNaN(lon)) return
+    if (lat === null || lon === null) return
 
-    var url = "https://api.open-meteo.com/v1/forecast"
+    var url = openMeteoForecastBaseUrl
       + "?latitude=" + encodeURIComponent(String(lat))
       + "&longitude=" + encodeURIComponent(String(lon))
       + "&daily=weather_code,temperature_2m_max,temperature_2m_min"
       + "&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day"
       + "&forecast_days=4"
       + "&timezone=auto"
-    dailyForecastProc.command = ["curl", "-fsS", "--max-time", "5", url]
-    dailyForecastProc.running = true
+    dailyForecastProc.startUrl(url)
   }
 
   // ---- Location editing. Clicking the location label swaps it for a search
@@ -284,7 +309,10 @@ Panel {
     savingLocation = false
     savingLocationQueryStarted = false
     locationSuggestions = []
+    geocodePendingQuery = ""
+    geocodeActiveQuery = ""
     geocodeDebounce.stop()
+    geocodeProc.cancel()
     Qt.callLater(function() { if (panel.loadedContent) panel.loadedContent.forceActiveFocus() })
   }
 
@@ -343,18 +371,21 @@ Panel {
     var query = locationField ? locationField.text.trim() : ""
     if (query.length < 2) {
       locationSuggestions = []
+      geocodePendingQuery = ""
+      geocodeActiveQuery = ""
+      geocodeProc.cancel()
       return
     }
     geocodePendingQuery = query
-    if (!geocodeProc.running) startGeocode()
+    if (!geocodeProc.busy) startGeocode()
   }
 
   function startGeocode() {
     if (!weatherEnabled) return
     geocodeActiveQuery = geocodePendingQuery
-    geocodeProc.command = ["curl", "-fsS", "--max-time", "5",
-      "https://geocoding-api.open-meteo.com/v1/search?name=" + encodeURIComponent(geocodeActiveQuery) + "&count=5&language=en&format=json"]
-    geocodeProc.running = true
+    geocodeProc.startUrl(openMeteoGeocodeBaseUrl
+      + "?name=" + encodeURIComponent(geocodeActiveQuery)
+      + "&count=5&language=en&format=json")
   }
 
   function buildForecastDays() {
@@ -409,37 +440,133 @@ Panel {
     return Model.iconForCode(code, night)
   }
 
+  // Verify once per panel session that curl >= 8.4.0 is available so
+  // --max-filesize enforces pre-buffering caps on chunked/unknown-length
+  // transfers. Fails closed before any remote retrieval on older/missing curl.
   Process {
-    id: forecastProc
-    command: ["curl", "-fsS", "--max-time", "10", "https://wttr.in/" + root.locationQuery + "?format=j1"]
+    id: curlVersionProc
+    property int checkId: 0
+    property int activeCheckId: 0
+    property bool hasStarted: false
+    property bool hasExited: false
+    property bool hasStreamFinished: false
+    property bool settled: false
+    property int lastExitCode: -1
+    property int lastExitStatus: -1
+    property string versionText: ""
+    property int versionBytes: 0
+
+    function startCheck() {
+      if (running) cancelCheck()
+      checkId += 1
+      activeCheckId = checkId
+      hasStarted = false
+      hasExited = false
+      hasStreamFinished = false
+      settled = false
+      lastExitCode = -1
+      lastExitStatus = -1
+      versionText = ""
+      versionBytes = 0
+      command = Model.buildCurlVersionCommand(root.curlBinary)
+      running = true
+    }
+
+    function cancelCheck() {
+      checkId += 1
+      activeCheckId = 0
+      hasStarted = false
+      hasExited = false
+      hasStreamFinished = false
+      settled = true
+      lastExitCode = -1
+      lastExitStatus = -1
+      versionText = ""
+      versionBytes = 0
+      if (running) running = false
+    }
+
+    function finishCheck(supported) {
+      settled = true
+      activeCheckId = 0
+      versionText = ""
+      versionBytes = 0
+      if (!supported) console.warn("corner: curl >= 8.4.0 is required for bounded weather fetches")
+      root.curlSupportState = supported ? "supported" : "unsupported"
+    }
+
+    function maybeResolve(expectedId) {
+      if (settled || expectedId === 0 || expectedId !== activeCheckId) return
+      if (!hasExited) return
+      if (lastExitStatus !== Model.CURL_NORMAL_EXIT || lastExitCode !== 0) {
+        finishCheck(false)
+        return
+      }
+      if (!hasStreamFinished) return
+      let supported = versionBytes <= Model.CURL_VERSION_MAX_BYTES && Model.isCurlVersionSupported(versionText)
+      finishCheck(supported)
+    }
+
+    onStarted: if (!settled && activeCheckId !== 0) hasStarted = true
+    onExited: function(exitCode, exitStatus) {
+      let expectedId = activeCheckId
+      if (settled || expectedId === 0 || !hasStarted) return
+      hasExited = true
+      lastExitCode = exitCode
+      lastExitStatus = exitStatus
+      maybeResolve(expectedId)
+    }
+    onRunningChanged: {
+      if (!running && !settled && activeCheckId !== 0 && !hasStarted) {
+        let failedId = activeCheckId
+        Qt.callLater(function() {
+          if (curlVersionProc.settled || curlVersionProc.activeCheckId !== failedId || curlVersionProc.running || curlVersionProc.hasStarted) return
+          curlVersionProc.finishCheck(false)
+        })
+      }
+    }
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
-        if (!root.weatherEnabled) return
-        var raw = String(text || "").trim()
-        if (!raw) {
-          root.scheduleForecastRetry()
-          return
-        }
-        try {
-          var parsed = JSON.parse(raw)
-          root.report = parsed
-          root.acceptWeather()
-          if (!root.hasConfiguredCoordinates)
-            root.label = Model.provisionalCurrentIcon(parsed.current_condition && parsed.current_condition[0], root.label)
-          root.forecastRetries = 0
-          if (Model.weatherResponseCompletesSave(root.hasConfiguredCoordinates, "wttr"))
-            root.finishSavingLocation()
-          // Known coordinates already drove the fast open-meteo fetch from
-          // refresh(); only a name, or wttr's own IP lookup, needs the area
-          // wttr reported.
-          if (!root.hasCoordinates)
-            root.refreshDailyForecast(parsed)
-        } catch (e) {
-          // Keep last-good report visible, but try again shortly.
-          root.scheduleForecastRetry()
-        }
+        let expectedId = curlVersionProc.activeCheckId
+        if (curlVersionProc.settled || expectedId === 0 || !curlVersionProc.hasStarted) return
+        curlVersionProc.hasStreamFinished = true
+        let hasBytes = data !== undefined && data !== null && typeof data.byteLength === "number"
+        let byteCount = hasBytes ? data.byteLength : Model.utf8ByteLength(String(text || ""))
+        curlVersionProc.versionBytes = byteCount
+        curlVersionProc.versionText = byteCount <= Model.CURL_VERSION_MAX_BYTES ? String(text || "") : ""
+        curlVersionProc.maybeResolve(expectedId)
       }
+    }
+  }
+
+  BoundedFetch {
+    id: forecastProc
+    curlBinary: root.curlBinary
+    curlSupportState: root.curlSupportState
+    onCurlCheckNeeded: root.ensureCurlChecked()
+    timeoutSeconds: root.wttrTimeoutSeconds
+    maxBytes: Model.RESPONSE_LIMITS.wttrForecast
+    onCompleted: function(ok, responseText) {
+      if (!root.weatherEnabled) return
+      var parsed = ok ? Model.parseWttrReport(responseText) : null
+      if (!parsed) {
+        // Keep last-good report visible, but try again shortly.
+        root.scheduleForecastRetry()
+        return
+      }
+      root.report = parsed
+      root.acceptWeather()
+      if (!root.hasConfiguredCoordinates)
+        root.label = Model.provisionalCurrentIcon(parsed.current_condition && parsed.current_condition[0], root.label)
+      root.forecastRetries = 0
+      if (Model.weatherResponseCompletesSave(root.hasConfiguredCoordinates, "wttr"))
+        root.finishSavingLocation()
+      // Known coordinates already drove the fast open-meteo fetch from
+      // refresh(); only a name, or wttr's own IP lookup, needs the area
+      // wttr reported.
+      if (!root.hasCoordinates)
+        root.refreshDailyForecast(parsed)
     }
   }
 
@@ -448,6 +575,7 @@ Panel {
   function scheduleForecastRetry() {
     if (!weatherEnabled) return
     lastFailure = true; nowMs = Date.now()
+    if (curlSupportState === "unsupported") return
     if (forecastRetries >= 3) return
     forecastRetries++
     forecastRetryTimer.restart()
@@ -456,7 +584,7 @@ Panel {
   Timer {
     id: forecastRetryTimer
     interval: Math.min(600000, 60000 * Math.pow(2, Math.max(0, root.forecastRetries - 1)))
-    onTriggered: if (root.weatherEnabled && !forecastProc.running) forecastProc.running = true
+    onTriggered: root.startForecast()
   }
 
   // With configured coordinates this fetch is the only thing that updates the
@@ -465,6 +593,7 @@ Panel {
   function scheduleDailyForecastRetry() {
     if (!weatherEnabled) return
     lastFailure = true; nowMs = Date.now()
+    if (curlSupportState === "unsupported") return
     if (dailyForecastRetries >= 3) return
     dailyForecastRetries++
     dailyForecastRetryTimer.restart()
@@ -476,43 +605,45 @@ Panel {
     onTriggered: root.refreshDailyForecast(null)
   }
 
-  Process {
+  BoundedFetch {
     id: dailyForecastProc
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        if (!root.weatherEnabled) return
-        var raw = String(text || "").trim()
-        if (!raw) {
-          root.scheduleDailyForecastRetry()
-          return
-        }
-        try {
-          var parsed = JSON.parse(raw)
-          var parsedCurrent = Model.openMeteoCurrentCondition(parsed)
-          root.dailyForecastReport = parsed
-          root.acceptWeather()
-          root.label = Model.currentIcon(parsedCurrent, root.label)
-          root.dailyForecastRetries = 0
-          if (Model.weatherResponseCompletesSave(root.hasConfiguredCoordinates, "open-meteo"))
-            root.finishSavingLocation()
-        } catch (e) {
-          // Keep last-good daily forecast visible, but try again shortly.
-          root.scheduleDailyForecastRetry()
-        }
+    curlBinary: root.curlBinary
+    curlSupportState: root.curlSupportState
+    userAgent: Model.OPEN_METEO_USER_AGENT
+    onCurlCheckNeeded: root.ensureCurlChecked()
+    timeoutSeconds: root.openMeteoTimeoutSeconds
+    maxBytes: Model.RESPONSE_LIMITS.openMeteoForecast
+    onCompleted: function(ok, responseText) {
+      if (!root.weatherEnabled) return
+      var parsed = ok ? Model.parseOpenMeteoForecast(responseText) : null
+      if (!parsed) {
+        // Keep last-good daily forecast visible, but try again shortly.
+        root.scheduleDailyForecastRetry()
+        return
       }
+      var parsedCurrent = Model.openMeteoCurrentCondition(parsed)
+      root.dailyForecastReport = parsed
+      root.acceptWeather()
+      root.label = Model.currentIcon(parsedCurrent, root.label)
+      root.dailyForecastRetries = 0
+      if (Model.weatherResponseCompletesSave(root.hasConfiguredCoordinates, "open-meteo"))
+        root.finishSavingLocation()
     }
   }
 
-  Process {
+  BoundedFetch {
     id: geocodeProc
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        root.locationSuggestions = root.editingLocation ? Model.parseGeocodingResults(text) : []
-        root.suggestionIndex = 0
-        if (root.geocodePendingQuery !== root.geocodeActiveQuery) Qt.callLater(root.startGeocode)
-      }
+    curlBinary: root.curlBinary
+    curlSupportState: root.curlSupportState
+    userAgent: Model.OPEN_METEO_USER_AGENT
+    onCurlCheckNeeded: root.ensureCurlChecked()
+    timeoutSeconds: root.geocodeTimeoutSeconds
+    maxBytes: Model.RESPONSE_LIMITS.openMeteoGeocode
+    onCompleted: function(ok, responseText) {
+      if (!root.weatherEnabled) return
+      root.locationSuggestions = (ok && root.editingLocation) ? Model.parseGeocodingResults(responseText) : []
+      root.suggestionIndex = 0
+      if (root.editingLocation && root.geocodePendingQuery !== root.geocodeActiveQuery) Qt.callLater(root.startGeocode)
     }
   }
 
@@ -524,24 +655,25 @@ Panel {
 
   // Omarchy's own lookup: city and coordinates from Cloudflare's view of
   // this network, in weather.json's shape.
-  Process {
+  BoundedFetch {
     id: locationProc
-    command: ["curl", "-fsS", "--max-time", "4", "https://geo.omarchy.org/"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        if (!root.weatherEnabled) return
-        root.detectingLocation = false
-        var detected = Model.parseLocationFile(text)
-        var query = Model.wttrLocationQuery(detected.name, detected.latitude, detected.longitude)
-        // A new place changes locationQuery, which refreshes. An unchanged
-        // one was already fetched; a failure keeps the last place, or with
-        // none falls back to wttr.in's own lookup.
-        if (query !== "" && query !== root.locationQuery)
-          root.detectedLocationState = detected
-        else if (root.locationQuery === "")
-          root.refresh()
-      }
+    curlBinary: root.curlBinary
+    curlSupportState: root.curlSupportState
+    onCurlCheckNeeded: root.ensureCurlChecked()
+    timeoutSeconds: root.locationTimeoutSeconds
+    maxBytes: Model.RESPONSE_LIMITS.ipLocation
+    onCompleted: function(ok, responseText) {
+      if (!root.weatherEnabled) return
+      root.detectingLocation = false
+      var detected = ok ? Model.parseLocationFile(responseText) : Model.parseLocationFile("")
+      var query = Model.wttrLocationQuery(detected.name, detected.latitude, detected.longitude)
+      // A new place changes locationQuery, which refreshes. An unchanged
+      // one was already fetched; a failure keeps the last place, or with
+      // none falls back to wttr.in's own lookup.
+      if (query !== "" && query !== root.locationQuery)
+        root.detectedLocationState = detected
+      else if (root.locationQuery === "")
+        root.refresh()
     }
   }
 

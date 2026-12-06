@@ -91,7 +91,7 @@ Corner runs within Omarchy's existing Quickshell process. It uses native system 
 
 ## Compatibility
 
-Corner currently targets single-monitor Omarchy 4.5 installations. Weather requires `curl`; calendar synchronization requires Python 3. Private subscriptions also require `secret-tool` and a working Secret Service.
+Corner currently targets single-monitor Omarchy 4.5 installations. Weather requires `curl` (>= 8.4.0); calendar synchronization requires Python 3. Private subscriptions also require `secret-tool` and a working Secret Service.
 
 Media controls require an MPRIS-compatible player. Battery information and device controls depend on the hardware and system services available. CalDAV and iCloud support are experimental.
 

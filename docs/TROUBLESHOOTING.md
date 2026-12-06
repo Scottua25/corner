@@ -15,7 +15,7 @@ To return to the built-in bar, run `omarchy plugin enable omarchy.bar` before `o
 
 ## Optional dependencies
 
-If weather cannot refresh, check that `curl` is installed and network access is available. Calendar operations require Python 3; private subscriptions and remote credentials also require `secret-tool` and an unlocked Secret Service. A default browser or an Omarchy Google Calendar web app is needed for browser-based event management. Device controls also depend on the relevant Omarchy utilities and services, such as NetworkManager, BlueZ, PipeWire, UPower and power-profiles-daemon.
+If weather cannot refresh, check that `curl` (>= 8.4.0) is installed and network access is available. Calendar operations require Python 3; private subscriptions and remote credentials also require `secret-tool` and an unlocked Secret Service. A default browser or an Omarchy Google Calendar web app is needed for browser-based event management. Device controls also depend on the relevant Omarchy utilities and services, such as NetworkManager, BlueZ, PipeWire, UPower and power-profiles-daemon.
 
 ## Preferences are not saved
 

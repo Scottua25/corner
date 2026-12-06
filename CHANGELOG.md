@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.1
+
+- Hardened weather, geocoding and IP-location retrieval with pre-buffering response-size limits, HTTP 200 verification, `curl` >= 8.4.0 compatibility gating, user curl configuration isolation and stricter payload validation while preserving last-known-good cached data on failure.
+- Added an explicit Corner `User-Agent` header for Open-Meteo forecast and geocoding requests so daily forecast retrieval succeeds reliably.
+- Added automated weather model and local mock-server integration tests and documented reliable shell restarts when testing local plugin QML changes.
+
 ## 1.1.0
 
 - Added a configurable progressive low-battery warning beside the clock.
