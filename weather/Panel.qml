@@ -4,10 +4,12 @@ import Quickshell.Io
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
+import ".." as Corner
 import "Model.js" as Model
 
 Panel {
   id: root
+  property bool destroying: false
   moduleName: "omarchy.weather"
   ipcTarget: ""
   readonly property real preferredContentHeight: keyCatcher.implicitHeight
@@ -29,40 +31,68 @@ Panel {
   Timer { interval: 60000; repeat: true; running: root.weatherEnabled && root.displayActive; onTriggered: root.nowMs = Date.now() }
   onDisplayActiveChanged: if (displayActive) nowMs = Date.now()
   onWeatherEnabledChanged: {
-    if (weatherEnabled) startupRefresh.restart()
-    else {
+    if (weatherEnabled) {
+      loadCache()
+      startupRefresh.restart()
+    } else {
       startupRefresh.stop(); refreshTimer.stop(); forecastRetryTimer.stop(); dailyForecastRetryTimer.stop(); geocodeDebounce.stop()
-      forecastProc.cancel(); dailyForecastProc.cancel(); locationProc.cancel(); geocodeProc.cancel()
+      forecastProc.cancel(); dailyForecastProc.cancel(); locationProc.cancel(); geocodeProc.cancel(); cacheReadProc.cancel()
       detectingLocation = false
       if (editingLocation) cancelEditingLocation()
     }
   }
-  Process { id: cacheDirectory; command: ["mkdir", "-p", root.cacheDir]; running: true; onExited: cacheFile.reload() }
   readonly property string cacheDir: (Quickshell.env("XDG_CACHE_HOME") || Quickshell.env("HOME") + "/.cache") + "/omarchy-corner"
-  FileView {
-    id: cacheFile
-    path: root.cacheDir + "/weather.json"; printErrors: false
-    onLoaded: {
-      try {
-        let raw = text(); if (raw.length > 1500000) return;
-        let c = JSON.parse(raw);
-        if (c.version !== 1 || c.provider !== root.cacheProvider || c.location !== root.cacheKey || !Number.isFinite(c.updatedAt) || c.updatedAt <= 0 || c.updatedAt > Date.now() + 300000) return;
-        if (c.report && typeof c.report === "object") root.report = c.report;
-        if (c.daily && typeof c.daily === "object") root.dailyForecastReport = c.daily;
-        root.updatedAt = c.updatedAt; root.nowMs = Date.now();
-        root.label = Model.currentIcon(root.current, root.label)
-      } catch(e) { console.warn("corner: invalid weather cache") }
+  readonly property string cachePath: cacheDir + "/weather.json"
+  Corner.BoundedProcess {
+    id: cacheReadProc
+    maxBytes: Model.WEATHER_CACHE_MAX_BYTES
+    timeoutMs: 4000
+    onCompleted: function(ok, output) {
+      if (!root || root.destroying || !root.weatherEnabled || !ok || output === "") return
+      let cached = Model.parseWeatherCache(output, root.cacheProvider, root.cacheKey, Date.now())
+      if (!cached) { console.warn("corner: invalid weather cache"); return }
+      if (cached.report) root.report = cached.report
+      if (cached.daily) root.dailyForecastReport = cached.daily
+      root.updatedAt = cached.updatedAt
+      root.nowMs = Date.now()
+      root.label = Model.currentIcon(root.current, root.label)
     }
   }
+  FileView {
+    id: cacheFile
+    path: root.cachePath
+    preload: false
+    blockLoading: false
+    watchChanges: false
+    atomicWrites: true
+    printErrors: false
+  }
+  function loadCache() {
+    if (destroying || !weatherEnabled) return
+    cacheReadProc.startCommand([
+      "sh", "-c",
+      "mkdir -p -- \"$1\" && [ -f \"$2\" ] && [ ! -L \"$2\" ] && cat -- \"$2\"",
+      "corner-weather-cache", root.cacheDir, root.cachePath
+    ], true)
+  }
   function saveCache() {
-    if (!report && !dailyForecastReport) return
-    cacheFile.setText(JSON.stringify({ version: 1, provider: cacheProvider, location: cacheKey, updatedAt: updatedAt, report: report, daily: dailyForecastReport }))
+    if (destroying || (!report && !dailyForecastReport)) return
+    let payload = JSON.stringify({ version: 1, provider: cacheProvider, location: cacheKey, updatedAt: updatedAt, report: report, daily: dailyForecastReport })
+    if (Model.utf8ByteLength(payload) > Model.WEATHER_CACHE_MAX_BYTES) return
+    cacheFile.setText(payload)
   }
   function acceptWeather() {
     updatedAt = Date.now(); nowMs = updatedAt; lastFailure = false
     saveCache(); nextRefreshDelay = refreshMinutes * 60000; if (weatherEnabled) refreshTimer.restart()
   }
-  function invalidateCache() { report = null; dailyForecastReport = null; updatedAt = 0; lastFailure = false; if (cacheFile) cacheFile.reload() }
+  function invalidateCache() { report = null; dailyForecastReport = null; updatedAt = 0; lastFailure = false; loadCache() }
+  Component.onCompleted: if (weatherEnabled) loadCache()
+  Component.onDestruction: {
+    destroying = true
+    startupRefresh.stop(); refreshTimer.stop(); forecastRetryTimer.stop(); dailyForecastRetryTimer.stop(); geocodeDebounce.stop()
+    forecastProc.cancel(); dailyForecastProc.cancel(); locationProc.cancel(); geocodeProc.cancel(); cacheReadProc.cancel()
+    curlVersionProc.cancelCheck()
+  }
   onCacheKeyChanged: { invalidateCache(); if (weatherEnabled) startupRefresh.restart() }
   onCacheProviderChanged: { invalidateCache(); if (weatherEnabled) startupRefresh.restart() }
   onRefreshMinutesChanged: if (weatherEnabled) startupRefresh.restart()
@@ -101,7 +131,7 @@ Panel {
     // a handoff to a panel that does not manage the flag still leaves it
     // cleared rather than stuck on.
     Qt.callLater(function() {
-      if (root.opened) setCenterHoverRevealSuppressed(true)
+      if (root && !root.destroying && root.opened) setCenterHoverRevealSuppressed(true)
     })
   }
 
@@ -296,6 +326,7 @@ Panel {
     locationSuggestions = []
     suggestionIndex = 0
     Qt.callLater(function() {
+      if (!root || root.destroying || !root.editingLocation) return
       var locationField = root.locationInput()
       if (!locationField) return
       locationField.text = root.configuredLocation
@@ -313,7 +344,7 @@ Panel {
     geocodeActiveQuery = ""
     geocodeDebounce.stop()
     geocodeProc.cancel()
-    Qt.callLater(function() { if (panel.loadedContent) panel.loadedContent.forceActiveFocus() })
+    Qt.callLater(function() { if (root && !root.destroying && panel && panel.loadedContent) panel.loadedContent.forceActiveFocus() })
   }
 
   function commitLocation() {
@@ -358,6 +389,7 @@ Panel {
   function persistLocation(name, latitude, longitude) {
     cornerLocationRequested(name)
     Qt.callLater(function() {
+      if (!root || root.destroying) return
       if (root.cornerLocation !== name) { root.applyLocation(); root.cancelEditingLocation(); return }
       if (root.savingLocation && !root.savingLocationQueryStarted) { root.savingLocationQueryStarted = true; root.refresh() }
     })
@@ -456,6 +488,16 @@ Panel {
     property string versionText: ""
     property int versionBytes: 0
 
+    property Timer curlVersionDeadline: Timer {
+      interval: 5000
+      repeat: false
+      onTriggered: {
+        if (!root || root.destroying || curlVersionProc.settled || curlVersionProc.activeCheckId === 0) return
+        curlVersionProc.finishCheck(false)
+        if (curlVersionProc.running) curlVersionProc.signal(15)
+      }
+    }
+
     function startCheck() {
       if (running) cancelCheck()
       checkId += 1
@@ -469,10 +511,12 @@ Panel {
       versionText = ""
       versionBytes = 0
       command = Model.buildCurlVersionCommand(root.curlBinary)
+      curlVersionDeadline.restart()
       running = true
     }
 
     function cancelCheck() {
+      curlVersionDeadline.stop()
       checkId += 1
       activeCheckId = 0
       hasStarted = false
@@ -487,12 +531,13 @@ Panel {
     }
 
     function finishCheck(supported) {
+      curlVersionDeadline.stop()
       settled = true
       activeCheckId = 0
       versionText = ""
       versionBytes = 0
       if (!supported) console.warn("corner: curl >= 8.4.0 is required for bounded weather fetches")
-      root.curlSupportState = supported ? "supported" : "unsupported"
+      if (root && !root.destroying) root.curlSupportState = supported ? "supported" : "unsupported"
     }
 
     function maybeResolve(expectedId) {
@@ -520,7 +565,7 @@ Panel {
       if (!running && !settled && activeCheckId !== 0 && !hasStarted) {
         let failedId = activeCheckId
         Qt.callLater(function() {
-          if (curlVersionProc.settled || curlVersionProc.activeCheckId !== failedId || curlVersionProc.running || curlVersionProc.hasStarted) return
+          if (!root || root.destroying || !curlVersionProc || curlVersionProc.settled || curlVersionProc.activeCheckId !== failedId || curlVersionProc.running || curlVersionProc.hasStarted) return
           curlVersionProc.finishCheck(false)
         })
       }
@@ -643,7 +688,7 @@ Panel {
       if (!root.weatherEnabled) return
       root.locationSuggestions = (ok && root.editingLocation) ? Model.parseGeocodingResults(responseText) : []
       root.suggestionIndex = 0
-      if (root.editingLocation && root.geocodePendingQuery !== root.geocodeActiveQuery) Qt.callLater(root.startGeocode)
+      if (root.editingLocation && root.geocodePendingQuery !== root.geocodeActiveQuery) Qt.callLater(function() { if (root && !root.destroying && root.editingLocation) root.startGeocode() })
     }
   }
 

@@ -33,3 +33,5 @@
 | ![Control visibility, ordering and status indicator settings](assets/settings-controls.webp) | ![Hover, animation and confirmation settings](assets/settings-behavior.webp) |
 
 These are screenshots of the running plugin. Selected personal calendar, network and location details have been redacted.
+
+> Note: The screenshots above were captured on an earlier release and do not yet reflect the redesigned circular battery indicator, dashboard Wi-Fi SSID subtitle, optional Agents panel, embedded Music (MPD) panel, or updated Settings tabs (Appearance sizing controls, Agents, and Music). Fresh desktop captures are queued for a documentation refresh.

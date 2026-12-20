@@ -6,7 +6,7 @@
 var strings = {
   en: {
     nothingPlaying: "Nothing playing",
-    on: "On", off: "Off", active: "Active",
+    on: "On", off: "Off", active: "Active", notConnected: "Not connected",
     caffeine: "Caffeine", caffeineOn: "Screen stays awake",
     dnd: "Do Not Disturb",
     screenshot: "Screenshot", record: "Record", weather: "Weather", calendar: "Calendar",
@@ -27,7 +27,7 @@ var strings = {
   },
   it: {
     nothingPlaying: "Niente in riproduzione",
-    on: "Acceso", off: "Spento", active: "Attivo",
+    on: "Acceso", off: "Spento", active: "Attivo", notConnected: "Non connesso",
     caffeine: "Caffeine", caffeineOn: "Schermo sempre acceso",
     dnd: "Non disturbare",
     screenshot: "Screenshot", record: "Registra", weather: "Meteo", calendar: "Calendario",

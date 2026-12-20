@@ -32,6 +32,12 @@ Column {
   property bool active: false
   property var controlOrder: []
   property var hiddenControls: []
+  property bool agentsVisible: false
+  property bool agentsAvailable: true
+  property bool agentsAlarming: false
+  property string agentsSub: "Usage"
+  property string agentsProviderLabel: ""
+  property string agentsUsageLabel: ""
   // style
   property color accent: "white"
   property color bgForAccent: "black"
@@ -51,6 +57,7 @@ Column {
   signal manageBt()
   signal managePower()
   signal manageAudio()
+  signal manageAgents()
   signal toggleMute()
   signal toggleWifi()
   signal toggleBt()
@@ -73,18 +80,21 @@ Column {
     columns: 2; columnSpacing: 8; rowSpacing: 8
     Repeater {
       model: cc.sortedControls([
-        { glyph: cc.wifiOn ? "󰤨" : "󰤮", title: "Wi-Fi", sub: cc.wifiOn ? (cc.wifiName || I18n.t("on")) : I18n.t("off"), on: cc.wifiOn, available: cc.wifiAvailable, act: "wifi" },
-        { glyph: cc.btOn ? "󰂯" : "󰂲", title: "Bluetooth", sub: cc.btOn ? (cc.btDevice || I18n.t("on")) : I18n.t("off"), on: cc.btOn, available: cc.btAvailable, act: "bt" },
-        { glyph: "󰅶", title: I18n.t("caffeine"), sub: cc.stayAwake ? I18n.t("caffeineOn") : I18n.t("off"), on: cc.stayAwake, available: cc.idleAvailable, act: "caffeine" },
-        { glyph: "󰂛", title: I18n.t("dnd"), sub: cc.dnd ? I18n.t("active") : I18n.t("off"), on: cc.dnd, available: cc.dndAvailable, act: "dnd" },
-        { glyph: "󰁹", title: "Battery", sub: cc.batteryState + (cc.powerProfile ? " · " + cc.powerProfile : ""), on: false, available: cc.batteryAvailable, act: "power" },
-        { glyph: cc.muted ? "󰖁" : "󰕾", title: "Audio", sub: cc.muted ? "Muted" : Math.round(cc.volume * 100) + "%", on: !cc.muted, available: cc.audioAvailable, act: "audio" }
+        { glyph: cc.wifiOn ? "󰤨" : "󰤮", title: "Wi-Fi", sub: cc.wifiOn ? (String(cc.wifiName || "").trim() || I18n.t("notConnected")) : I18n.t("off"), on: cc.wifiOn, alarm: false, available: cc.wifiAvailable, act: "wifi" },
+        { glyph: cc.btOn ? "󰂯" : "󰂲", title: "Bluetooth", sub: cc.btOn ? (cc.btDevice || I18n.t("on")) : I18n.t("off"), on: cc.btOn, alarm: false, available: cc.btAvailable, act: "bt" },
+        { glyph: "󰅶", title: I18n.t("caffeine"), sub: cc.stayAwake ? I18n.t("caffeineOn") : I18n.t("off"), on: cc.stayAwake, alarm: false, available: cc.idleAvailable, act: "caffeine" },
+        { glyph: "󰂛", title: I18n.t("dnd"), sub: cc.dnd ? I18n.t("active") : I18n.t("off"), on: cc.dnd, alarm: false, available: cc.dndAvailable, act: "dnd" },
+        { glyph: "󰁹", title: "Battery", sub: cc.batteryState + (cc.powerProfile ? " · " + cc.powerProfile : ""), on: false, alarm: false, available: cc.batteryAvailable, act: "power" },
+        { glyph: cc.muted ? "󰖁" : "󰕾", title: "Audio", sub: cc.muted ? "Muted" : Math.round(cc.volume * 100) + "%", on: !cc.muted, alarm: false, available: cc.audioAvailable, act: "audio" },
+        { glyph: "󱚣", title: Commons.I18n.t("agents.title") || "Agents", sub: cc.agentsSub, leftSub: cc.agentsProviderLabel, rightSub: cc.agentsUsageLabel, on: false, alarm: cc.agentsAlarming, available: cc.agentsAvailable, act: "agents" }
       ])
       Rectangle {
         id: pill
         required property var modelData
         width: (connGrid.width - connGrid.columnSpacing) / 2; height: 48; radius: 24
         color: Qt.alpha(cc.textColor, !modelData.available ? 0.035 : body.containsMouse ? 0.15 : 0.08)
+        border.width: modelData.available && modelData.alarm ? 1 : 0
+        border.color: Qt.alpha(cc.red, 0.7)
         opacity: modelData.available ? 1 : 0.45
         function action() {
           if (modelData.act === "wifi") cc.toggleWifi()
@@ -92,6 +102,7 @@ Column {
           else if (modelData.act === "caffeine") cc.toggleCaffeine()
           else if (modelData.act === "dnd") cc.toggleDnd()
           else if (modelData.act === "audio") cc.toggleMute()
+          else if (modelData.act === "agents") cc.manageAgents()
           else cc.managePower()
         }
         MouseArea {
@@ -100,21 +111,66 @@ Column {
             if (pill.modelData.act === "wifi") cc.manageWifi()
             else if (pill.modelData.act === "bt") cc.manageBt()
             else if (pill.modelData.act === "audio") cc.manageAudio()
+            else if (pill.modelData.act === "agents") cc.manageAgents()
             else pill.action()
           }
         }
         Rectangle {
           id: dot; x: 6; anchors.verticalCenter: parent.verticalCenter
           width: 36; height: 36; radius: 18
-          color: pill.modelData.on ? cc.accent : Qt.alpha(cc.textColor, click.containsMouse ? 0.22 : 0.12)
-          Text { anchors.centerIn: parent; text: pill.modelData.glyph; textFormat: Text.PlainText; color: pill.modelData.on ? cc.bgForAccent : cc.textColor; font.family: cc.glyphFont; font.pixelSize: 15 }
+          color: pill.modelData.alarm ? cc.red : pill.modelData.on ? cc.accent : Qt.alpha(cc.textColor, click.containsMouse ? 0.22 : 0.12)
+          Text { anchors.centerIn: parent; text: pill.modelData.glyph; textFormat: Text.PlainText; color: (pill.modelData.on || pill.modelData.alarm) ? cc.bgForAccent : cc.textColor; font.family: cc.glyphFont; font.pixelSize: 15 }
           MouseArea { id: click; anchors.fill: parent; hoverEnabled: true; enabled: pill.modelData.available; onClicked: pill.action() }
           Accessible.role: Accessible.Button; Accessible.name: pill.modelData.title
         }
         Column {
-          anchors.left: dot.right; anchors.leftMargin: 8; anchors.right: parent.right; anchors.rightMargin: 6; anchors.verticalCenter: parent.verticalCenter
+          anchors.left: dot.right; anchors.leftMargin: 8; anchors.right: parent.right; anchors.rightMargin: (pill.modelData.act === "agents" || pill.modelData.act === "wifi") ? 12 : 6; anchors.verticalCenter: parent.verticalCenter
           Text { width: parent.width; text: pill.modelData.title; textFormat: Text.PlainText; elide: Text.ElideRight; color: cc.textColor; font.family: cc.textFont; font.pixelSize: 12; font.weight: Font.DemiBold }
-          Text { width: parent.width; text: pill.modelData.available ? pill.modelData.sub : "Unavailable"; textFormat: Text.PlainText; elide: Text.ElideRight; color: cc.subColor; font.family: cc.textFont; font.pixelSize: 10 }
+          Item {
+            id: splitSub
+            visible: pill.modelData.available && !!pill.modelData.rightSub
+            width: parent.width
+            height: Math.max(leftSubText.implicitHeight, rightSubText.implicitHeight)
+            Text {
+              id: rightSubText
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              width: Math.min(implicitWidth, parent.width)
+              horizontalAlignment: Text.AlignRight
+              text: pill.modelData.rightSub || ""
+              textFormat: Text.PlainText
+              color: cc.subColor
+              font.family: cc.textFont
+              font.pixelSize: 10
+              font.features: { "tnum": 1 }
+            }
+            Text {
+              id: leftSubText
+              visible: parent.width - rightSubText.width > 12
+              anchors.left: parent.left
+              anchors.right: rightSubText.left
+              anchors.rightMargin: 6
+              anchors.verticalCenter: parent.verticalCenter
+              horizontalAlignment: Text.AlignLeft
+              text: pill.modelData.leftSub || ""
+              textFormat: Text.PlainText
+              elide: Text.ElideRight
+              color: cc.subColor
+              font.family: cc.textFont
+              font.pixelSize: 10
+            }
+          }
+          Text {
+            visible: !splitSub.visible
+            width: parent.width
+            text: pill.modelData.available ? pill.modelData.sub : "Unavailable"
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            maximumLineCount: 1
+            color: cc.subColor
+            font.family: cc.textFont
+            font.pixelSize: 10
+          }
         }
         Accessible.role: Accessible.Button; Accessible.name: pill.modelData.title + ": " + pill.modelData.sub
       }
@@ -123,8 +179,12 @@ Column {
 
   function sortedControls(items) {
     let names = { bt: "bluetooth", power: "battery" }
-    let order = cc.controlOrder.concat(["wifi", "bluetooth", "caffeine", "dnd", "battery", "audio"])
-    return items.filter(function(item) { let id = names[item.act] || item.act; return cc.hiddenControls.indexOf(id) < 0 && (id !== "battery" || cc.batteryAvailable) })
+    let order = cc.controlOrder.concat(["wifi", "bluetooth", "caffeine", "dnd", "battery", "audio", "agents"])
+    return items.filter(function(item) {
+      let id = names[item.act] || item.act
+      if (id === "agents") return cc.agentsVisible
+      return cc.hiddenControls.indexOf(id) < 0 && (id !== "battery" || cc.batteryAvailable)
+    })
       .sort(function(a, b) { return order.indexOf(names[a.act] || a.act) - order.indexOf(names[b.act] || b.act) })
   }
 

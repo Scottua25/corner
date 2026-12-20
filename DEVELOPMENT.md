@@ -2,7 +2,7 @@
 
 ## Architecture
 
-Corner is a native Omarchy 4.5 replacement-bar plugin. It runs inside the existing Omarchy Quickshell process, using a persistent, animated corner surface with zero reserved screen space and an input region confined to the visible content. Embedded management views use supported Omarchy and Quickshell services. Omarchy continues to handle notifications and OSDs.
+Corner is a native Omarchy 4.5+ replacement-bar plugin (verified on Omarchy 4.6). It runs inside the existing Omarchy Quickshell process, using a persistent, animated corner surface with zero reserved screen space and an input region confined to the visible content. Embedded management views use supported Omarchy and Quickshell services. Omarchy continues to handle notifications and OSDs.
 
 Prefer event-driven service bindings and on-demand work. Poll panel details only while the relevant panel is visible; enabled weather and calendar synchronization may run in the background. Calendar helpers run asynchronously and exit after each operation. Preserve persistent visual components where needed for smooth transitions without keeping their data collection active.
 
@@ -16,24 +16,34 @@ Run the focused automated checks appropriate to a change:
 
 ```sh
 omarchy plugin validate .
+/usr/lib/qt6/bin/qmllint BoundedProcess.qml music/Backend.qml calendar/Backend.qml BatteryIndicator.qml weather/BoundedFetch.qml
 node tests/test_settings.js
 node tests/test_workspace_apps.js
 node tests/test_battery.js
 node tests/test_battery_warning.js
-/usr/lib/qt6/bin/qmltestrunner -input tests/tst_powerbolt.qml -platform offscreen
+/usr/lib/qt6/bin/qmltestrunner -input tests/tst_battery_indicator.qml -platform offscreen
+python3 -W error::ResourceWarning -m unittest tests/test_sizing_settings.py -v
+node tests/test_network.js
+python3 -W error::ResourceWarning -m unittest tests/test_wifi_pill.py -v
 node tests/test_media.js
+node tests/test_music_model.js
+python3 -W error::ResourceWarning -m unittest tests/test_media_artwork.py -v
 node tests/test_weather_model.js
-python3 -m unittest tests/test_weather_fetch.py -v
+python3 -W error::ResourceWarning -m unittest tests/test_weather_fetch.py -v
+node tests/test_agents_model.js
+python3 -W error::ResourceWarning -m unittest tests/test_agents_integration.py -v
 TZ=America/New_York node tests/test_event_url.js
-python3 -m unittest discover -s tests -p 'test_calendar*.py' -v
-python3 -m py_compile calendar_backend/fetch-events.py calendar_backend/accounts.py calendar_backend/web_calendar.py
+python3 -W error::ResourceWarning -m unittest discover -s tests -p 'test_calendar*.py' -v
+python3 -W error::ResourceWarning -m unittest tests/test_process_lifecycle.py tests/test_hardening_remaining.py -v
+python3 -W error::ResourceWarning -m unittest tests/test_mpd_client.py tests/test_mpd_real.py tests/test_music_integration.py tests/test_music_settings.py tests/test_music_panel.py tests/test_music_library.py tests/test_music_playlists.py tests/test_mpd_artwork.py -v
+python3 -m py_compile media_artwork.py agents/bounded_io.py calendar_backend/fetch-events.py calendar_backend/accounts.py calendar_backend/web_calendar.py music/mpd_client.py music/mpd_ops.py music/frontend_probe.py
 ```
 
 Calendar tests use temporary XDG directories and disposable events. For stronger isolation, run them with the real home and user runtime hidden, a read-only host filesystem and an isolated network. All installation, removal and purge tests must use that fail-closed filesystem, PID and network isolation with only a temporary checkout and temporary HOME/XDG directories writable; never run destructive lifecycle tests against the active installation. A sandbox must fail rather than fall back to unisolated execution. Changing `HOME` alone does not isolate checkout-relative files.
 
 Validate the manifest and QML, inspect shell logs and test the affected interaction in a running session when appropriate. An IPC response alone does not prove correct visual behavior. Native installation, update, removal and recovery still need verification on a disposable clean Omarchy system; do not treat manifest validation or simulated tests as proof of that lifecycle.
 
-Run `qml6 tools/BatteryWarningPreview.qml` to preview simulated battery states, visibility settings, corner positions and scale values. The preview uses the indicator component without reading or changing system battery state. Its surrounding surface is illustrative; verify final placement in Corner as well.
+Run `qml6 tools/BatteryWarningPreview.qml` to preview simulated battery states, visibility settings, corner positions, animation modes, and idle clock sizes. The preview uses the indicator component without reading or changing system battery state. Its surrounding surface is illustrative; verify final placement in Corner as well.
 
 ## Reversible live testing
 

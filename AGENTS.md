@@ -1,6 +1,6 @@
 # Development instructions
 
-- Preserve `corner.bar` as a native Omarchy 4.5 replacement-bar plugin in the existing Omarchy Quickshell process. Do not add a standalone shell, daemon, systemd service, patched installed plugin, or custom update hook.
+- Preserve `corner.bar` as a native Omarchy 4.5+ replacement-bar plugin in the existing Omarchy Quickshell process. Do not add a standalone shell, daemon, systemd service, patched installed plugin, or custom update hook.
 - Maintain zero reserved screen space, a persistent animated corner surface, click-through outside its input region, screen-corner anchoring, fullscreen behavior, disabled-animation support, and native bar restoration; preserve independent recovery snapshots. Do not change unrelated notification or OSD behavior.
 - Keep CPU, memory, network traffic and subprocess activity low. Prefer native services and event-driven bindings. Calendar operations must be asynchronous and on demand; no persistent Python helper. Avoid new dependencies unless necessary.
 - Use visibility-aware data collection: subscribe to supported native service events where possible, retrieve details on demand, and poll only when necessary while the relevant interface is visible. Stop panel-specific collection when leaving a panel. Enabled weather and calendar services may synchronize on a schedule in the background. Persistent QML components may remain mounted for smooth morphing; their presence alone must not keep panel-specific collection running.

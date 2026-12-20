@@ -242,6 +242,7 @@ def create_quickshell_harness(tmpdir, shell_qml_content):
     (curl_home / ".curlrc").write_text(hostile_curlrc, encoding="utf-8")
 
     os.symlink(str(WEATHER_DIR), str(qs_dir / "weather"))
+    os.symlink(str(REPO_ROOT / "BoundedProcess.qml"), str(qs_dir / "BoundedProcess.qml"))
 
     (qs_dir / "Commons" / "qmldir").write_text(
         "singleton Style 1.0 Style.qml\n"

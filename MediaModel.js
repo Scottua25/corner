@@ -1,6 +1,21 @@
 // Session selection follows Omarchy's preference for a real playing source.
 function key(player) { return player ? String(player.dbusName || player.uniqueId || '') : '' }
 function isProxy(player) { return String(player && player.dbusName || '').toLowerCase().indexOf('playerctld') !== -1 }
+function isMpdMprisCandidate(player) {
+  if (!player || player.isNativeMpd === true) return false
+  var dbusName = String(player.dbusName || '')
+  if (/^org\.mpris\.MediaPlayer2\.(mpd|mpdris2|mpd2mpris)(\.|$)/i.test(dbusName)) return true
+  if (dbusName.toLowerCase().indexOf('mpd') !== -1) {
+    var identity = String(player.identity || '')
+    if (/(^|\b)(mpd|music player daemon)(\b|$)/i.test(identity)) return true
+  }
+  return false
+}
+function isMpdHandoffConflict(selected, other) {
+  if (!selected || !other) return false
+  return (selected.isNativeMpd === true && isMpdMprisCandidate(other)) ||
+    (isMpdMprisCandidate(selected) && other.isNativeMpd === true)
+}
 function candidates(players) {
   var all = []
   for (var i = 0; i < (players || []).length; i++) if (players[i]) all.push(players[i])
@@ -15,6 +30,7 @@ function choose(players, selected, preferred) {
   if (preferred && list.indexOf(preferred) >= 0 && preferred.playbackState === 2 && !isProxy(preferred)) return preferred
   for (i = 0; i < list.length; i++) if (list[i].playbackState === 2 && !isProxy(list[i])) return list[i]
   for (i = 0; i < list.length; i++) if (list[i].playbackState === 2) return list[i]
+  for (i = 0; i < list.length; i++) if (list[i].isNativeMpd === true) return list[i]
   return null
 }
 function state(player) { return player && player.isPlaying ? 'Playing' : player && player.playbackState === 2 ? 'Paused' : 'Stopped' }
@@ -28,9 +44,95 @@ function time(value) {
   var seconds = Math.floor(value), hours = Math.floor(seconds / 3600), minutes = Math.floor(seconds / 60) % 60, rest = seconds % 60
   return (hours ? hours + ':' + String(minutes).padStart(2, '0') : String(minutes)) + ':' + String(rest).padStart(2, '0')
 }
-function artUrl(url) {
-  var s = String(url || '')
-  return /^(file:\/\/|https:\/\/)/i.test(s) ? s : ''
+var ARTWORK_MAX_URL_LENGTH = 2048
+var ARTWORK_MAX_REPLY_BYTES = 4096
+var ARTWORK_REMOTE_TTL_MS = 7 * 24 * 3600 * 1000
+
+function artUrl(url, allowLoopbackHttp) {
+  if (typeof url !== 'string') return ''
+  var s = url.trim()
+  if (!s || s.length > ARTWORK_MAX_URL_LENGTH) return ''
+  if (/[\x00-\x1f\x7f]/.test(s)) return ''
+  if (/^file:\/\//i.test(s)) {
+    return /^file:\/\/\//i.test(s) ? s : ''
+  }
+  if (/[\s\\]/.test(s)) return ''
+  var isHttps = /^https:\/\//i.test(s)
+  var isLoopbackHttp = allowLoopbackHttp === true && /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(\/|\?|#|$)/i.test(s)
+  if (!isHttps && !isLoopbackHttp) return ''
+  var rest = s.substring(isHttps ? 8 : 7)
+  var endIdx = rest.search(/[/?#]/)
+  var authority = endIdx >= 0 ? rest.substring(0, endIdx) : rest
+  if (!authority || authority.indexOf('@') >= 0) return ''
+  return s
+}
+
+function isLocalArtUrl(url) {
+  return /^file:\/\/\//i.test(String(url || '').trim())
+}
+
+function artworkRequestKey(url, player) {
+  var clean = String(url || '')
+  if (!clean) return ''
+  if (!isLocalArtUrl(clean)) return clean
+  return clean + '\n' + key(player) + '\n' + String(player && player.trackTitle || '') + '\n' + String(player && player.trackArtist || '')
+}
+
+function parseArtworkResult(raw, expectedCacheDir, nowMs) {
+  if (typeof raw !== 'string' || !raw || raw.length > ARTWORK_MAX_REPLY_BYTES) return null
+  var parsed
+  try { parsed = JSON.parse(raw) } catch (e) { return null }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || parsed.ok !== true) return null
+  if (typeof parsed.path !== 'string') return null
+  var p = parsed.path
+  if (!p || p.length > 4096 || p.charAt(0) !== '/' || /[\x00-\x1f\x7f]/.test(p)) return null
+  if (/(^|\/)\.\.(\/|$)/.test(p)) return null
+  if (!/\/[0-9a-f]{64}\.png$/.test(p)) return null
+  if (expectedCacheDir) {
+    var prefix = String(expectedCacheDir).replace(/\/+$/, '') + '/'
+    if (p.indexOf(prefix) !== 0) return null
+    if (p.indexOf('/', prefix.length) >= 0) return null
+  }
+  var now = typeof nowMs === 'number' && isFinite(nowMs) ? nowMs : Date.now()
+  var expiresAt = 0
+  if (typeof parsed.expiresAt === 'number' && isFinite(parsed.expiresAt) && parsed.expiresAt > 0) {
+    expiresAt = Math.min(parsed.expiresAt, now + ARTWORK_REMOTE_TTL_MS)
+  }
+  return { path: p, expiresAt: expiresAt }
+}
+
+function parseArtworkReply(raw, expectedCacheDir) {
+  var result = parseArtworkResult(raw, expectedCacheDir)
+  return result ? result.path : ''
+}
+
+function playerIconSpec(desktopIcon, fallbackName) {
+  var trusted = typeof desktopIcon === 'string' ? desktopIcon.trim() : ''
+  if (trusted !== '' && trusted.length <= 512 && !/[\x00-\x1f\x7f]/.test(trusted)) {
+    if (/^file:\/\/\//i.test(trusted) || /^image:\/\//i.test(trusted)) {
+      return { kind: 'url', value: trusted }
+    }
+    if (trusted.charAt(0) === '/') {
+      return { kind: 'path', value: trusted }
+    }
+    if (!/^[a-z][a-z0-9+.-]*:/i.test(trusted) && trusted.indexOf('..') < 0 && trusted.indexOf('\\') < 0) {
+      return { kind: 'theme', value: trusted }
+    }
+  }
+  // Untrusted MPRIS metadata (desktopEntry / identity) must NEVER load
+  // file://, image://, http(s)://, or filesystem paths directly; restrict
+  // strictly to safe theme icon names.
+  var raw = typeof fallbackName === 'string' ? fallbackName.trim() : ''
+  if (raw !== '' && raw.indexOf('..') < 0 && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(raw)) {
+    return { kind: 'theme', value: raw }
+  }
+  return { kind: 'none', value: '' }
+}
+
+function fileUrlFromPath(absPath) {
+  var p = String(absPath || '')
+  if (!p || p.charAt(0) !== '/') return ''
+  return 'file://' + p.split('/').map(encodeURIComponent).join('/')
 }
 // Never start a process: use MPRIS Raise, or an unambiguous existing window.
 function desktopId(value) { return String(value || '').trim().replace(/\.desktop$/i, '').toLowerCase() }
@@ -93,7 +195,10 @@ function beginHandoff(players, selected) {
     var other = list[i], id = key(other)
     // A toggle can resume a player if its state changes before delivery.
     // Only the idempotent Pause operation is safe for other sessions.
+    // Never pause an ambiguous MPD MPRIS bridge when starting native MPD (or
+    // vice versa), as both may control the same MPD daemon (Section 7.3 / 13.1).
     if (!id || id === selectedId || !other.isPlaying || !other.canControl || !other.canPause) continue
+    if (isMpdHandoffConflict(selected, other)) continue
     try {
       other.pause()
       waiting.push(id)
@@ -119,7 +224,9 @@ function playSelected(player) {
 }
 function seek(player, fraction) {
   if (!player || !player.canControl || !player.canSeek || !player.positionSupported || !player.lengthSupported || !isFinite(player.length) || player.length <= 0 || !isFinite(fraction)) return false
-  player.position = Math.max(0, Math.min(1, fraction)) * player.length
+  var target = Math.max(0, Math.min(1, fraction)) * player.length
+  if (typeof player.seekTo === 'function') player.seekTo(target)
+  else player.position = target
   return true
 }
-if (typeof module !== 'undefined') module.exports = { key: key, candidates: candidates, choose: choose, state: state, playerName: playerName, rows: rows, contains: contains, time: time, artUrl: artUrl, playerWindow: playerWindow, openMethod: openMethod, openPlayer: openPlayer, canAct: canAct, perform: perform, find: find, beginHandoff: beginHandoff, handoffStatus: handoffStatus, playSelected: playSelected, seek: seek }
+if (typeof module !== 'undefined') module.exports = { key: key, isMpdMprisCandidate: isMpdMprisCandidate, isMpdHandoffConflict: isMpdHandoffConflict, candidates: candidates, choose: choose, state: state, playerName: playerName, rows: rows, contains: contains, time: time, artUrl: artUrl, isLocalArtUrl: isLocalArtUrl, artworkRequestKey: artworkRequestKey, parseArtworkResult: parseArtworkResult, parseArtworkReply: parseArtworkReply, playerIconSpec: playerIconSpec, fileUrlFromPath: fileUrlFromPath, ARTWORK_MAX_URL_LENGTH: ARTWORK_MAX_URL_LENGTH, ARTWORK_MAX_REPLY_BYTES: ARTWORK_MAX_REPLY_BYTES, ARTWORK_REMOTE_TTL_MS: ARTWORK_REMOTE_TTL_MS, playerWindow: playerWindow, openMethod: openMethod, openPlayer: openPlayer, canAct: canAct, perform: perform, find: find, beginHandoff: beginHandoff, handoffStatus: handoffStatus, playSelected: playSelected, seek: seek }

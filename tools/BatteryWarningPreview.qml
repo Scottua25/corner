@@ -8,63 +8,161 @@ import "../BatteryWarning.js" as Warning
 
 ApplicationWindow {
   id: preview
-  visible: true; width: 750; height: 530; title: "Corner battery indicator preview"
+  visible: true
+  width: 780
+  height: 560
+  title: "Corner battery indicator preview"
   property bool leftEdge: corner.currentIndex % 2 === 0
   property bool topEdge: corner.currentIndex < 2
-  property string simulatedState: Warning.state(present.checked, onBattery.checked, charging.checked, level.value / 100, external.checked, low.checked)
+  property int powerClicks: 0
+  readonly property var model: Warning.describe(
+    present.checked,
+    onBattery.checked,
+    !onBattery.checked && charging.checked,
+    level.value / 100,
+    external.checked,
+    low.checked
+  )
+  readonly property int peerCount: (showNeighbors.checked ? 2 : 0) + (model.visible ? 1 : 0)
+  readonly property real idleWidth: Math.ceil(clock.implicitWidth * (clockSize.value / 30)) + 24
+  readonly property real idleHeight: Math.max(26, Math.ceil(clock.implicitHeight * (clockSize.value / 30)) + 8)
   color: "#22262d"
+
   ColumnLayout {
-    anchors.fill: parent; anchors.margins: 16; spacing: 8
+    anchors.fill: parent
+    anchors.margins: 16
+    spacing: 8
+
     Label { text: "Simulated battery — no system state is changed"; color: "white" }
+
     RowLayout {
       Label { text: "Battery:"; color: "white" }
-      Slider { id: level; from: 0; to: 100; stepSize: 1; value: 14; Layout.fillWidth: true }
-      Label { text: Math.round(level.value) + "%"; color: "white" }
+      Slider { id: level; from: 0; to: 100; stepSize: 1; value: 12; Layout.fillWidth: true }
+      Label { text: Math.round(level.value) + "%"; color: "white"; Layout.preferredWidth: 38 }
       ComboBox { id: corner; model: ["Top left", "Top right", "Bottom left", "Bottom right"]; currentIndex: 3 }
     }
+
+    RowLayout {
+      Button { text: "3% Critical"; onClicked: { present.checked = true; onBattery.checked = true; charging.checked = false; level.value = 3 } }
+      Button { text: "12% Low"; onClicked: { present.checked = true; onBattery.checked = true; charging.checked = false; level.value = 12 } }
+      Button { text: "45% Discharging"; onClicked: { present.checked = true; onBattery.checked = true; charging.checked = false; level.value = 45 } }
+      Button { text: "45% Charging"; onClicked: { present.checked = true; onBattery.checked = false; charging.checked = true; level.value = 45 } }
+      Button { text: "85% Charging"; onClicked: { present.checked = true; onBattery.checked = false; charging.checked = true; level.value = 85 } }
+      Button { text: "92% AC Idle"; onClicked: { present.checked = true; onBattery.checked = false; charging.checked = false; level.value = 92 } }
+    }
+
     RowLayout {
       CheckBox { id: present; text: "Battery present"; checked: true }
       CheckBox { id: onBattery; text: "On battery"; checked: true }
-      CheckBox { id: charging; text: "Charging"; enabled: !onBattery.checked }
+      CheckBox { id: charging; text: "Charging"; enabled: !onBattery.checked; checked: false }
+      CheckBox { id: showNeighbors; text: "Show Caffeine & DND"; checked: true }
     }
+
     RowLayout {
-      CheckBox { id: external; text: "External indicator"; checked: true }
-      CheckBox { id: low; text: "Low-battery warning"; checked: true }
+      CheckBox { id: external; text: "External power indicator"; checked: true }
+      CheckBox { id: low; text: "Low-battery warnings"; checked: true }
       CheckBox { id: motion; text: "Animations"; checked: true }
+      CheckBox { id: expanded; text: "Expanded (idle row hidden)"; checked: false }
     }
+
     RowLayout {
-      Label { text: "Quick scale:"; color: "white" }
-      Slider { id: quick; from: 25; to: 200; stepSize: 25; value: 100; Layout.fillWidth: true }
-      Label { text: Math.round(quick.value) + "%"; color: "white" }
       Label { text: "Idle font:"; color: "white" }
       SpinBox { id: clockSize; from: 8; to: 32; value: 14 }
-      CheckBox { id: expanded; text: "Expanded" }
+      Label {
+        text: "Mode: " + preview.model.mode
+          + "  ·  Color: " + (preview.model.color || "hidden")
+          + "  ·  Sweep: " + (preview.model.sweep ? "on" : "off")
+          + "  ·  Flash: " + (preview.model.flash ? "on" : "off")
+          + "  ·  Power clicks: " + preview.powerClicks
+        color: "#c0c5cd"
+        Layout.fillWidth: true
+        elide: Text.ElideRight
+      }
     }
-    Label { text: "State: " + preview.simulatedState; color: "white" }
+
     Rectangle {
       id: screen
-      Layout.fillWidth: true; Layout.fillHeight: true; color: "#354253"; clip: true
+      Layout.fillWidth: true
+      Layout.fillHeight: true
+      color: "#354253"
+      clip: true
+
       Rectangle {
         id: surface
-        width: expanded.checked ? Math.min(screen.width, 300 * quick.value / 100) : Math.ceil(clock.implicitWidth * clock.scale) + 24
-        height: expanded.checked ? Math.min(screen.height, 60 * quick.value / 100) : Math.max(26, Math.ceil(clock.implicitHeight * clock.scale) + 8)
-        x: preview.leftEdge ? 0 : parent.width - width; y: preview.topEdge ? 0 : parent.height - height
-        color: "#151a20"; border.color: "#799ac0"; border.width: 1
+        width: expanded.checked ? Math.min(screen.width, 300) : preview.idleWidth + preview.peerCount * 26
+        height: expanded.checked ? 60 : preview.idleHeight
+        x: preview.leftEdge ? 0 : parent.width - width
+        y: preview.topEdge ? 0 : parent.height - height
+        color: "#151a20"
+        border.color: "#799ac0"
+        border.width: 1
+
+        Row {
+          id: indicatorRow
+          x: preview.leftEdge ? preview.idleWidth : parent.width - preview.idleWidth - width
+          y: preview.topEdge ? (preview.idleHeight - height) / 2 : parent.height - (preview.idleHeight + height) / 2
+          spacing: 2
+          opacity: expanded.checked ? 0 : 1
+          visible: opacity > 0
+
+          Corner.BatteryIndicator {
+            id: previewIndicator
+            visible: preview.model.visible
+            width: visible ? 24 : 0
+            active: !expanded.checked
+            level: preview.model.level
+            percentText: preview.model.percentText
+            indicatorColor: preview.model.color || "#799ac0"
+            symbol: preview.model.symbol
+            chargingSweep: preview.model.sweep
+            criticalFlash: preview.model.flash
+            animationsEnabled: motion.checked
+            textFont: "JetBrainsMono Nerd Font"
+            glyphFont: "JetBrainsMono Nerd Font"
+            onClicked: preview.powerClicks += 1
+          }
+
+          Item {
+            visible: showNeighbors.checked
+            width: visible ? 24 : 0
+            height: 24
+            Text {
+              anchors.centerIn: parent
+              text: "󰅶"
+              color: "#799ac0"
+              font.family: "JetBrainsMono Nerd Font"
+              font.pixelSize: 14
+            }
+          }
+
+          Item {
+            visible: showNeighbors.checked
+            width: visible ? 24 : 0
+            height: 24
+            Text {
+              anchors.centerIn: parent
+              text: "󰂛"
+              color: "#799ac0"
+              font.family: "JetBrainsMono Nerd Font"
+              font.pixelSize: 14
+            }
+          }
+        }
+
         Text {
           id: clock
-          text: "10:45 AM"; color: "white"; font.pixelSize: 30; font.bold: true
-          transformOrigin: Item.TopLeft; scale: expanded.checked ? 20 / 30 * quick.value / 100 : clockSize.value / 30
-          x: preview.leftEdge ? (expanded.checked ? 26 * quick.value / 100 : 14) : surface.width - (expanded.checked ? 26 * quick.value / 100 : 14) - width * scale
+          text: "10:45 AM"
+          color: "white"
+          font.pixelSize: 30
+          font.bold: true
+          transformOrigin: Item.TopLeft
+          scale: expanded.checked ? 20 / 30 : clockSize.value / 30
+          x: preview.leftEdge ? 14 : surface.width - 14 - width * scale
           y: (surface.height - height * scale) / 2
-        }
-        Corner.PowerBolt {
-          powerState: preview.simulatedState; cycleDuration: motion.checked ? 1000 : 0
-          font.family: "Symbols Nerd Font"; font.pixelSize: Math.max(1, 11 * (expanded.checked ? quick.value / 100 : 1))
-          x: preview.leftEdge ? clock.x - width - 3 : clock.x + clock.width * clock.scale + 3
-          y: clock.y + clock.height * clock.scale / 2 - height / 2
         }
       }
     }
+
     Label { text: "Preview geometry is illustrative; validate final placement in Corner."; color: "#c0c5cd" }
   }
 }

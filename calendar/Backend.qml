@@ -1,11 +1,13 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import ".." as Corner
 
 // One coordinator for all screens. Chronica runs only for a sync; cached
 // events are read directly and remain available while offline or disabled.
 QtObject {
   id: root
+  property bool destroying: false
   property bool enabled: false
   property int syncMinutes: 15
   property string clockFormat: "h:mm AP"
@@ -27,19 +29,71 @@ QtObject {
   property string accountMessage: ""
   property string accountPayload: ""
   property string accountAction: ""
-  property string accountOutput: ""
   property bool pendingAccountSync: false
-  readonly property bool accountBusy: accountProcess.running
+  readonly property bool accountBusy: accountProcess.running || !accountSettled
   property var hiddenCalendars: []
   property double lastSynced: 0
   property bool failed: false
   property int failureCount: 0
-  readonly property bool syncing: syncProcess.running
+  readonly property bool syncing: syncProcess.running || !syncSettled
   readonly property string status: !enabled ? "Calendar sync disabled" : syncing ? "Checking feeds…" : failed ? "Feed retrieval failed · cached events" : lastSynced ? "Feeds retrieved " + Qt.formatDate(new Date(lastSynced), dateFormat) + " " + Qt.formatTime(new Date(lastSynced), clockFormat) : "Feeds not yet retrieved"
   readonly property var upcoming: findUpcoming()
-  readonly property string cachePath: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/omarchy-corner/calendar/calendar-events.json"
-  readonly property string scriptPath: decodeURIComponent(String(Qt.resolvedUrl("../calendar_backend/fetch-events.py")).replace(/^file:\/\//, ""))
-  property string processOutput: ""
+  property string cachePath: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/omarchy-corner/calendar/calendar-events.json"
+  property string pythonBinary: "python3"
+  property string scriptPath: decodeURIComponent(String(Qt.resolvedUrl("../calendar_backend/fetch-events.py")).replace(/^file:\/\//, ""))
+  property string accountsScriptPath: decodeURIComponent(String(Qt.resolvedUrl("../calendar_backend/accounts.py")).replace(/^file:\/\//, ""))
+  property int maxReplyBytes: 65536
+  property int syncTimeoutMs: 120000
+  property int accountTimeoutMs: 120000
+  property int killDelayMs: 2000
+
+  // Sync process lifecycle state.
+  property int syncRunId: 0
+  property int syncActiveRunId: 0
+  property bool syncStarted: false
+  property bool syncExited: false
+  property bool syncStreamDone: false
+  property bool syncSettled: true
+  property int syncExitCode: -1
+  property int syncExitStatus: -1
+  property string syncCollectedText: ""
+  property int syncCollectedBytes: 0
+  property bool syncTermSent: false
+  property bool syncKillSent: false
+  property bool pendingSyncRefresh: false
+
+  // Account process lifecycle state.
+  property int accountRunId: 0
+  property int accountActiveRunId: 0
+  property bool accountStarted: false
+  property bool accountExited: false
+  property bool accountStreamDone: false
+  property bool accountSettled: true
+  property int accountExitCode: -1
+  property int accountExitStatus: -1
+  property string accountCollectedText: ""
+  property int accountCollectedBytes: 0
+  property bool accountTermSent: false
+  property bool accountKillSent: false
+
+  function isNormalExit(code, status) {
+    return code === 0 && (status === undefined || status === null || status === 0)
+  }
+
+  function utf8ByteLength(str) {
+    let text = String(str || "")
+    let bytes = 0
+    for (let i = 0; i < text.length; i++) {
+      let code = text.charCodeAt(i)
+      if (code < 0x80) bytes += 1
+      else if (code < 0x800) bytes += 2
+      else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+        bytes += 4
+        i += 1
+      } else bytes += 3
+    }
+    return bytes
+  }
 
   function dayKey(d) { return Qt.formatDate(d, "yyyy-MM-dd") }
   function eventsForDay(key) { return (eventsByDate[key] || []).filter(function(event) { return root.hiddenCalendars.indexOf(event.calendarId) < 0 && root.hiddenCalendars.indexOf(event.calendar) < 0 }) }
@@ -81,67 +135,436 @@ QtObject {
     }
     calendars = sources; eventsByDate = result; lastSynced = Number(data.lastSynced) * 1000
   }
+
+  function terminateSyncProcess() {
+    if (!syncProcess.running) {
+      syncKillTimer.stop()
+      return
+    }
+    if (!syncTermSent) {
+      syncTermSent = true
+      syncProcess.signal(15)
+      if (killDelayMs > 0) syncKillTimer.restart()
+    }
+  }
+
+  function terminateAccountProcess() {
+    if (!accountProcess.running) {
+      accountKillTimer.stop()
+      return
+    }
+    if (!accountTermSent) {
+      accountTermSent = true
+      accountProcess.signal(15)
+      if (killDelayMs > 0) accountKillTimer.restart()
+    }
+  }
+
+  function cancelSync() {
+    pendingSyncRefresh = false
+    syncRunId += 1
+    syncActiveRunId = 0
+    syncStarted = false
+    syncExited = false
+    syncStreamDone = false
+    syncSettled = true
+    syncExitCode = -1
+    syncExitStatus = -1
+    syncCollectedText = ""
+    syncCollectedBytes = 0
+    syncDeadline.stop()
+    if (syncProcess.running) terminateSyncProcess()
+    else syncKillTimer.stop()
+  }
+
+  function cancelAccount() {
+    accountPayload = ""
+    accountRunId += 1
+    accountActiveRunId = 0
+    accountStarted = false
+    accountExited = false
+    accountStreamDone = false
+    accountSettled = true
+    accountExitCode = -1
+    accountExitStatus = -1
+    accountCollectedText = ""
+    accountCollectedBytes = 0
+    accountDeadline.stop()
+    if (accountProcess.running) terminateAccountProcess()
+    else accountKillTimer.stop()
+  }
+
+  function applySyncFailure() {
+    sourceStatuses = []
+    failed = true
+    failureCount = Math.min(failureCount + 1, 5)
+    if (enabled) schedule(Math.min(syncMinutes * 60000, 60000 * Math.pow(2, failureCount)))
+  }
+
+  function maybeCompleteSync(expectedRunId) {
+    if (syncSettled || expectedRunId === 0 || expectedRunId !== syncActiveRunId) return
+    if (!syncExited) return
+    if (!isNormalExit(syncExitCode, syncExitStatus)) {
+      syncSettled = true
+      syncActiveRunId = 0
+      syncCollectedText = ""
+      syncCollectedBytes = 0
+      syncDeadline.stop()
+      applySyncFailure()
+      return
+    }
+    if (!syncStreamDone) return
+    syncSettled = true
+    syncActiveRunId = 0
+    syncDeadline.stop()
+    let raw = syncCollectedBytes <= maxReplyBytes ? syncCollectedText : ""
+    let overLimit = syncCollectedBytes > maxReplyBytes
+    syncCollectedText = ""
+    syncCollectedBytes = 0
+    let ok = false, reply = null
+    if (!overLimit && raw !== "") {
+      try {
+        reply = JSON.parse(raw)
+        ok = !!(reply && typeof reply === "object" && !Array.isArray(reply) && reply.status === "success")
+      } catch (e) {}
+    }
+    sourceStatuses = reply && Array.isArray(reply.sourceStatuses)
+      ? reply.sourceStatuses.filter(function(s) { return s && typeof s.id === "string" && (s.status === "ok" || s.status === "error") })
+      : []
+    failed = !ok
+    if (ok) {
+      failureCount = 0
+      if (enabled) {
+        loadCache()
+        schedule(syncMinutes * 60000)
+      }
+    } else {
+      failureCount = Math.min(failureCount + 1, 5)
+      if (enabled) schedule(Math.min(syncMinutes * 60000, 60000 * Math.pow(2, failureCount)))
+    }
+  }
+
+  function applyAccountFailure() {
+    accountPayload = ""
+    accountResultAction = accountAction
+    accountResultSucceeded = false
+    accountResultSerial++
+    accountMessage = "Operation failed. Check the account, network and credential store."
+    if (enabled) scheduleFromCache()
+  }
+
+  function maybeCompleteAccount(expectedRunId) {
+    if (accountSettled || expectedRunId === 0 || expectedRunId !== accountActiveRunId) return
+    if (!accountExited) return
+    if (!isNormalExit(accountExitCode, accountExitStatus)) {
+      accountSettled = true
+      accountActiveRunId = 0
+      accountCollectedText = ""
+      accountCollectedBytes = 0
+      accountDeadline.stop()
+      applyAccountFailure()
+      return
+    }
+    if (!accountStreamDone) return
+    accountSettled = true
+    accountActiveRunId = 0
+    accountDeadline.stop()
+    accountPayload = ""
+    let raw = accountCollectedBytes <= maxReplyBytes ? accountCollectedText : ""
+    let overLimit = accountCollectedBytes > maxReplyBytes
+    accountCollectedText = ""
+    accountCollectedBytes = 0
+    let reply = null
+    if (!overLimit && raw !== "") {
+      try { reply = JSON.parse(raw) } catch (e) {}
+    }
+    let ok = !!(reply && typeof reply === "object" && !Array.isArray(reply) && reply.status === "success")
+    accountResultAction = accountAction
+    accountResultSucceeded = ok
+    accountResultSerial++
+    if (!ok) {
+      accountMessage = "Operation failed. Check the account, network and credential store."
+    } else if (accountAction === "open") {
+      accountMessage = ""
+      if (enabled) scheduleFromCache()
+      return
+    } else {
+      if (Array.isArray(reply.calendars)) accountItems = reply.calendars
+      accountMessage = accountAction === "list" ? "" : "Calendar account updated"
+      if (accountAction !== "list") {
+        pendingAccountSync = true
+        Qt.callLater(function() { if (root && !root.destroying) root.accountRequest("list", {}) })
+      }
+    }
+    if (enabled && accountAction === "list" && pendingAccountSync) {
+      pendingAccountSync = false
+      schedule(1000)
+    } else if (enabled && (!ok || accountAction === "list")) {
+      scheduleFromCache()
+    }
+  }
+
+  function drainPendingSync() {
+    if (pendingSyncRefresh && enabled && !accountBusy && !syncProcess.running && syncSettled) {
+      pendingSyncRefresh = false
+      Qt.callLater(function() { if (root && !root.destroying) root.refresh() })
+    }
+  }
+
   function refresh() {
-    if (!enabled || syncProcess.running || accountBusy) return
-    syncTimer.stop(); processOutput = ""; syncProcess.running = true
+    if (!enabled || accountBusy) return
+    if (!syncSettled) return
+    if (syncProcess.running) {
+      // A previously cancelled sync is still exiting; run once it finishes.
+      pendingSyncRefresh = true
+      return
+    }
+    pendingSyncRefresh = false
+    syncTimer.stop()
+    syncRunId += 1
+    syncActiveRunId = syncRunId
+    syncStarted = false
+    syncExited = false
+    syncStreamDone = false
+    syncSettled = false
+    syncExitCode = -1
+    syncExitStatus = -1
+    syncCollectedText = ""
+    syncCollectedBytes = 0
+    syncTermSent = false
+    syncKillSent = false
+    syncKillTimer.stop()
+    syncDeadline.restart()
+    syncProcess.command = [pythonBinary, scriptPath]
+    syncProcess.running = true
   }
   function schedule(delay) { if (enabled) { syncTimer.interval = Math.max(1000, delay); syncTimer.restart() } }
   function scheduleFromCache() { schedule(lastSynced ? Math.max(1000, lastSynced + syncMinutes * 60000 - Date.now()) : 1000) }
   function accountRequest(action, data) {
     if (accountBusy || syncing) { accountMessage = "A calendar operation is already in progress"; return }
-    let request = data || {}; request.action = action
-    accountAction = action; accountPayload = JSON.stringify(request) + "\n"; accountOutput = ""; accountMessage = ""
-    syncTimer.stop(); accountProcess.running = true
+    let request = Object.assign({}, data || {})
+    request.action = action
+    accountAction = action
+    accountPayload = JSON.stringify(request) + "\n"
+    accountMessage = ""
+    syncTimer.stop()
+    accountRunId += 1
+    accountActiveRunId = accountRunId
+    accountStarted = false
+    accountExited = false
+    accountStreamDone = false
+    accountSettled = false
+    accountExitCode = -1
+    accountExitStatus = -1
+    accountCollectedText = ""
+    accountCollectedBytes = 0
+    accountTermSent = false
+    accountKillSent = false
+    accountKillTimer.stop()
+    accountDeadline.restart()
+    accountProcess.command = [pythonBinary, accountsScriptPath]
+    accountProcess.running = true
+  }
+  function loadCache() {
+    if (destroying || !enabled || cachePath === "") return
+    cacheReadProc.startCommand([
+      "sh", "-c",
+      "[ -f \"$1\" ] && [ ! -L \"$1\" ] && cat -- \"$1\"",
+      "corner-cal-cache", cachePath
+    ], true)
   }
   onEnabledChanged: {
     syncTimer.stop()
-    if (enabled) { cache.reload(); scheduleFromCache() }
-    else { if (syncing) syncProcess.running = false; eventsByDate = ({}); calendars = []; lastSynced = 0; failed = false; failureCount = 0 }
+    if (enabled) { loadCache(); scheduleFromCache() }
+    else {
+      cacheReadProc.cancel()
+      cancelSync()
+      eventsByDate = ({}); calendars = []; sourceStatuses = []; lastSynced = 0; failed = false; failureCount = 0
+    }
   }
   onSyncMinutesChanged: { if (enabled && !syncing) scheduleFromCache() }
-  Component.onCompleted: if (enabled) scheduleFromCache()
+  Component.onCompleted: if (enabled) { loadCache(); scheduleFromCache() }
+  Component.onDestruction: {
+    destroying = true
+    syncTimer.stop()
+    cacheReadProc.cancel()
+    cancelSync()
+    cancelAccount()
+    syncDeadline.stop()
+    syncKillTimer.stop()
+    accountDeadline.stop()
+    accountKillTimer.stop()
+  }
 
+  property Corner.BoundedProcess cacheReadProc: Corner.BoundedProcess {
+    maxBytes: 26214400
+    timeoutMs: 8000
+    killDelayMs: root.killDelayMs
+    onCompleted: function(ok, output) {
+      if (!root || root.destroying || !root.enabled || !ok || output === "") return
+      try {
+        root.readCache(output)
+        if (!root.syncing && !root.failed) root.scheduleFromCache()
+      } catch (e) {
+        console.warn("corner: invalid calendar cache")
+      }
+    }
+  }
   property FileView cache: FileView {
-    path: root.cachePath; blockLoading: true; watchChanges: true; printErrors: false
-    onFileChanged: reload()
-    onLoaded: { if (root.enabled) { try { root.readCache(text()); if (!root.syncing && !root.failed) root.scheduleFromCache() } catch(e) { console.warn("corner: invalid calendar cache") } } }
+    path: root.enabled ? root.cachePath : ""
+    preload: false
+    blockLoading: false
+    watchChanges: root.enabled
+    printErrors: false
+    onFileChanged: if (root.enabled && !root.destroying) root.loadCache()
   }
   property Timer syncTimer: Timer { onTriggered: root.refresh() }
-  property Timer syncDeadline: Timer { interval: 120000; onTriggered: if (root.syncing) syncProcess.running = false }
-  property Timer accountDeadline: Timer { interval: 120000; onTriggered: if (root.accountBusy) accountProcess.running = false }
-  property Process accountProcess: Process {
-    command: ["python3", decodeURIComponent(String(Qt.resolvedUrl("../calendar_backend/accounts.py")).replace(/^file:\/\//, ""))]
-    stdinEnabled: true
-    onStarted: { write(root.accountPayload); root.accountPayload = ""; accountDeadline.restart() }
-    stdout: StdioCollector { onStreamFinished: root.accountOutput = text }
-    onExited: function(code) {
-      accountDeadline.stop(); root.accountPayload = ""
-      let reply = null
-      try { reply = JSON.parse(root.accountOutput) } catch(e) {}
-      let ok = code === 0 && reply && reply.status === "success"
-      root.accountResultAction = root.accountAction; root.accountResultSucceeded = !!ok; root.accountResultSerial++
-      if (!ok) root.accountMessage = "Operation failed. Check the account, network and credential store."
-      else if (root.accountAction === "open") { root.accountMessage = ""; if (root.enabled) root.scheduleFromCache(); return }
-      else {
-        if (Array.isArray(reply.calendars)) root.accountItems = reply.calendars
-        root.accountMessage = root.accountAction === "list" ? "" : "Calendar account updated"
-        if (root.accountAction !== "list") { root.pendingAccountSync = true; Qt.callLater(function() { root.accountRequest("list", {}) }) }
+  property Timer syncDeadline: Timer {
+    interval: Math.max(100, root.syncTimeoutMs)
+    repeat: false
+    onTriggered: {
+      if (root.syncSettled || root.syncActiveRunId === 0) return
+      root.syncSettled = true
+      root.syncActiveRunId = 0
+      root.syncCollectedText = ""
+      root.syncCollectedBytes = 0
+      root.terminateSyncProcess()
+      root.applySyncFailure()
+    }
+  }
+  property Timer syncKillTimer: Timer {
+    interval: Math.max(100, root.killDelayMs)
+    repeat: false
+    onTriggered: {
+      if (root.syncProcess.running && root.syncActiveRunId !== root.syncRunId && !root.syncKillSent) {
+        root.syncKillSent = true
+        root.syncProcess.signal(9)
       }
-      if (root.enabled && root.accountAction === "list" && root.pendingAccountSync) { root.pendingAccountSync = false; root.schedule(1000) }
-      else if (root.enabled && (!ok || root.accountAction === "list")) root.scheduleFromCache()
+    }
+  }
+  property Timer accountDeadline: Timer {
+    interval: Math.max(100, root.accountTimeoutMs)
+    repeat: false
+    onTriggered: {
+      if (root.accountSettled || root.accountActiveRunId === 0) return
+      root.accountSettled = true
+      root.accountActiveRunId = 0
+      root.accountCollectedText = ""
+      root.accountCollectedBytes = 0
+      root.accountPayload = ""
+      root.terminateAccountProcess()
+      root.applyAccountFailure()
+    }
+  }
+  property Timer accountKillTimer: Timer {
+    interval: Math.max(100, root.killDelayMs)
+    repeat: false
+    onTriggered: {
+      if (root.accountProcess.running && root.accountActiveRunId !== root.accountRunId && !root.accountKillSent) {
+        root.accountKillSent = true
+        root.accountProcess.signal(9)
+      }
+    }
+  }
+  property Process accountProcess: Process {
+    running: false
+    stdinEnabled: true
+    onStarted: {
+      let payload = root.accountPayload
+      root.accountPayload = ""
+      if (!root.accountSettled && root.accountActiveRunId !== 0) {
+        root.accountStarted = true
+        if (payload !== "") write(payload)
+      }
+    }
+    onExited: function(code, status) {
+      let expectedId = root.accountActiveRunId
+      if (root.accountSettled || expectedId === 0 || !root.accountStarted) return
+      root.accountExited = true
+      root.accountExitCode = code
+      root.accountExitStatus = status
+      root.maybeCompleteAccount(expectedId)
+    }
+    onRunningChanged: {
+      if (!running) {
+        root.accountPayload = ""
+        root.accountDeadline.stop()
+        root.accountKillTimer.stop()
+        root.accountTermSent = false
+        root.accountKillSent = false
+        if (!root.accountSettled && root.accountActiveRunId !== 0 && !root.accountStarted) {
+          let failedId = root.accountActiveRunId
+          Qt.callLater(function() {
+            if (!root || root.destroying || root.accountSettled || root.accountActiveRunId !== failedId || root.accountProcess.running || root.accountStarted) return
+            root.accountSettled = true
+            root.accountActiveRunId = 0
+            root.accountCollectedText = ""
+            root.accountCollectedBytes = 0
+            root.applyAccountFailure()
+          })
+        }
+      }
+    }
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        let expectedId = root.accountActiveRunId
+        if (root.accountSettled || expectedId === 0 || !root.accountStarted) return
+        root.accountStreamDone = true
+        let hasBytes = data !== undefined && data !== null && typeof data.byteLength === "number"
+        let byteCount = hasBytes ? data.byteLength : root.utf8ByteLength(text)
+        root.accountCollectedBytes = byteCount
+        root.accountCollectedText = byteCount <= root.maxReplyBytes ? String(text || "") : ""
+        root.maybeCompleteAccount(expectedId)
+      }
     }
   }
   property Process syncProcess: Process {
-    command: ["python3", root.scriptPath]
-    onRunningChanged: { if (running) syncDeadline.restart(); else syncDeadline.stop() }
-    stdout: StdioCollector { onStreamFinished: root.processOutput = text }
-    onExited: function(exitCode) {
-      let ok = false, reply = null
-      try { reply = JSON.parse(root.processOutput); ok = exitCode === 0 && reply.status === "success" } catch(e) {}
-      root.sourceStatuses = reply && Array.isArray(reply.sourceStatuses) ? reply.sourceStatuses.filter(function(s) { return s && typeof s.id === "string" && (s.status === "ok" || s.status === "error") }) : []
-      root.failed = !ok
-      if (ok) { root.failureCount = 0; root.cache.reload(); root.schedule(root.syncMinutes * 60000) }
-      else { root.failureCount = Math.min(root.failureCount + 1, 5); root.schedule(Math.min(root.syncMinutes * 60000, 60000 * Math.pow(2, root.failureCount))) }
+    running: false
+    onStarted: {
+      if (!root.syncSettled && root.syncActiveRunId !== 0) root.syncStarted = true
+    }
+    onExited: function(exitCode, exitStatus) {
+      let expectedId = root.syncActiveRunId
+      if (root.syncSettled || expectedId === 0 || !root.syncStarted) return
+      root.syncExited = true
+      root.syncExitCode = exitCode
+      root.syncExitStatus = exitStatus
+      root.maybeCompleteSync(expectedId)
+    }
+    onRunningChanged: {
+      if (!running) {
+        root.syncDeadline.stop()
+        root.syncKillTimer.stop()
+        root.syncTermSent = false
+        root.syncKillSent = false
+        if (!root.syncSettled && root.syncActiveRunId !== 0 && !root.syncStarted) {
+          let failedId = root.syncActiveRunId
+          Qt.callLater(function() {
+            if (!root || root.destroying || root.syncSettled || root.syncActiveRunId !== failedId || root.syncProcess.running || root.syncStarted) return
+            root.syncSettled = true
+            root.syncActiveRunId = 0
+            root.syncCollectedText = ""
+            root.syncCollectedBytes = 0
+            root.applySyncFailure()
+          })
+        } else {
+          root.drainPendingSync()
+        }
+      }
+    }
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        let expectedId = root.syncActiveRunId
+        if (root.syncSettled || expectedId === 0 || !root.syncStarted) return
+        root.syncStreamDone = true
+        let hasBytes = data !== undefined && data !== null && typeof data.byteLength === "number"
+        let byteCount = hasBytes ? data.byteLength : root.utf8ByteLength(text)
+        root.syncCollectedBytes = byteCount
+        root.syncCollectedText = byteCount <= root.maxReplyBytes ? String(text || "") : ""
+        root.maybeCompleteSync(expectedId)
+      }
     }
   }
 }

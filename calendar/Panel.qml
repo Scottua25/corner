@@ -17,6 +17,7 @@ import "Model.js" as Model
 // anchor against.
 Panel {
   id: root
+  property bool destroying: false
   moduleName: "omarchy.clock"
   ipcTarget: ""
   readonly property real preferredContentHeight: keyCatcher.implicitHeight
@@ -106,9 +107,10 @@ Panel {
     // a handoff to a panel that does not manage the flag still leaves it
     // cleared rather than stuck on.
     Qt.callLater(function() {
-      if (root.opened) setCenterHoverRevealSuppressed(true)
+      if (root && !root.destroying && root.opened) setCenterHoverRevealSuppressed(true)
     })
   }
+  Component.onDestruction: destroying = true
 
   function close() {
     setCenterHoverRevealSuppressed(false)

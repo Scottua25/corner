@@ -54,23 +54,18 @@ def safe_name(value):
 
 
 def secure_url(value):
-    value = str(value or "").strip()
-    parsed = urlsplit(value)
-    if parsed.scheme not in ("https", "webcal", "webcals") or not parsed.hostname or parsed.username or parsed.password or len(value) > 4096:
-        raise ValueError("An HTTPS calendar URL without embedded credentials is required")
-    return value
+    return fe.validate_calendar_url(value, allow_webcal=True)
 
 
 def same_resource(a, b):
     a, b = urlsplit(a), urlsplit(b)
-    return (a.hostname or "").lower() == (b.hostname or "").lower() and a.port == b.port and a.path.rstrip("/") == b.path.rstrip("/")
+    port_a = a.port if a.port is not None else 443
+    port_b = b.port if b.port is not None else 443
+    return (a.hostname or "").lower() == (b.hostname or "").lower() and port_a == port_b and a.path.rstrip("/") == b.path.rstrip("/")
 
 
 def management_url(value):
-    value = secure_url(value)
-    if urlsplit(value).scheme != "https":
-        raise ValueError("Web destinations must use HTTPS")
-    return value
+    return fe.validate_calendar_url(value, allow_webcal=False)
 
 
 def public_entry(entry):
@@ -112,27 +107,73 @@ def run(payload):
         entries.append(entry)
     elif action == "add_caldav":
         provider = payload.get("provider")
-        url = fe.CALDAV_DEFAULT_HOST if provider == "icloud" else secure_url(payload.get("url"))
+        raw_url = fe.CALDAV_DEFAULT_HOST if provider == "icloud" else str(payload.get("url") or "").strip()
+        url, account_origin = fe.validate_caldav_url(raw_url)
+        origin_str = fe.format_caldav_origin(account_origin)
         username, password = str(payload.get("username") or ""), str(payload.get("password") or "")
         if not username or not password or len(username) > 256 or len(password) > 1024:
             raise ValueError("Username and app password are required")
         account_id = "caldav:" + uuid.uuid4().hex
-        found = fe.caldav_discover({"name": "Account", "caldavUrl": url, "username": username, "password": password})
+        found = fe.caldav_discover({
+            "name": "Account",
+            "caldavUrl": url,
+            "caldavOrigin": origin_str,
+            "username": username,
+            "password": password,
+        })
         if not found:
             raise ValueError("No calendars were found")
+        new_entries = []
         for item in found[:50]:
-            entries.append({"id": "calendar:" + uuid.uuid4().hex, "accountId": account_id, "name": safe_name(item.get("name")), "caldavUrl": secure_url(item.get("caldavUrl")), "username": username, "password": password, "color": "#4A90E2", "enabled": True})
+            coll_url, _ = fe.validate_caldav_url(str(item.get("caldavUrl") or "").strip(), account_origin)
+            new_entries.append({
+                "id": "calendar:" + uuid.uuid4().hex,
+                "accountId": account_id,
+                "name": safe_name(item.get("name")),
+                "caldavUrl": coll_url,
+                "caldavOrigin": origin_str,
+                "username": username,
+                "password": password,
+                "color": "#4A90E2",
+                "enabled": True,
+            })
+        entries.extend(new_entries)
     elif action == "reauth_caldav":
         account_id = str(payload.get("accountId") or "")
         targets = [e for e in entries if str(e.get("accountId") or fe.stable_calendar_id(e)) == account_id and fe.calendar_kind(e) == "caldav"]
         username, password = str(payload.get("username") or ""), str(payload.get("password") or "")
         if not targets or not username or not password or len(username) > 256 or len(password) > 1024:
             raise ValueError("Account and credentials are required")
-        current = fe.reveal_secrets(targets[0], fe.CALENDAR_SECRET_FIELDS)
-        fe.caldav_discover({"name": "Account", "caldavUrl": current.get("caldavUrl"), "username": username, "password": password})
-        for entry in targets:
+        revealed_targets = [fe.reveal_secrets(entry, fe.CALENDAR_SECRET_FIELDS) for entry in targets]
+        current = revealed_targets[0]
+        trusted_origin = next(
+            (origin for revealed in revealed_targets if (origin := fe.caldav_trusted_origin(revealed)) is not None),
+            None,
+        )
+        if trusted_origin is None:
+            _, trusted_origin = fe.validate_caldav_url(str(current.get("caldavUrl") or "").strip())
+        for revealed in revealed_targets:
+            entry_origin = fe.caldav_trusted_origin(revealed)
+            if entry_origin is not None:
+                fe.validate_caldav_url(fe.format_caldav_origin(entry_origin), trusted_origin)
+            fe.validate_caldav_url(str(revealed.get("caldavUrl") or "").strip(), trusted_origin)
+        origin_str = fe.format_caldav_origin(trusted_origin)
+        fe.caldav_discover({
+            "name": "Account",
+            "caldavUrl": current.get("caldavUrl"),
+            "caldavOrigin": origin_str,
+            "username": username,
+            "password": password,
+        })
+        # Persist the validated trusted origin onto legacy entries that lacked
+        # one so future syncs/saves enforce origin pinning. Note: this pins the
+        # currently stored origin going forward, but does not establish the
+        # historical provenance of URLs stored before origin pinning existed.
+        for entry, revealed in zip(targets, revealed_targets):
             entry["username"] = username
             entry["password"] = password
+            if fe.caldav_trusted_origin(revealed) is None:
+                entry["caldavOrigin"] = origin_str
     elif action == "remove":
         account_id = str(payload.get("accountId") or "")
         if not account_id or not any(str(e.get("accountId") or fe.stable_calendar_id(e)) == account_id for e in entries):
@@ -177,6 +218,11 @@ def run(payload):
             if resolved.get("url") and same_resource(destination_url, resolved["url"]):
                 raise ValueError("A subscription URL cannot be used as a management destination")
             match["managementUrl"] = destination_url
+        else:
+            if match.get("managementUrl") == fe.KEYRING_MARK and match.get("secretId"):
+                if fe._secret_tool(["clear", "application", fe.KEYRING_APP, "secret-id", str(match["secretId"]), "field", "managementUrl"]) is None:
+                    raise RuntimeError("Calendar management URL could not be cleared")
+            match.pop("managementUrl", None)
         match["webDestination"] = destination
     elif action == "open":
         identifier = str(payload.get("id") or "")
@@ -200,6 +246,24 @@ def run(payload):
     return {"status": "success", "calendars": [public_entry(e) for e in entries]}
 
 
+MAX_STDOUT_REPLY_BYTES = 65_536
+
+
+def _write_bounded_json_stdout(payload_obj, max_bytes=MAX_STDOUT_REPLY_BYTES):
+    encoded = (json.dumps(payload_obj, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+    if len(encoded) > max_bytes:
+        fallback = json.dumps(
+            {"status": "error", "message": "Calendar reply exceeded size limit."},
+            separators=(",", ":"),
+        ) + "\n"
+        sys.stdout.buffer.write(fallback.encode("utf-8"))
+        sys.stdout.buffer.flush()
+        return False
+    sys.stdout.buffer.write(encoded)
+    sys.stdout.buffer.flush()
+    return True
+
+
 if __name__ == "__main__":
     try:
         if len(sys.argv) != 1:
@@ -207,13 +271,13 @@ if __name__ == "__main__":
         payload = json.loads(sys.stdin.readline(fe.MAX_CONFIG_BYTES + 1))
         if not isinstance(payload, dict):
             raise ValueError("Invalid request")
-        os.makedirs(fe.STATE_DIR, mode=0o700, exist_ok=True)
-        with open(os.path.join(fe.STATE_DIR, "operation.lock"), "a") as lock:
-            os.chmod(lock.name, 0o600)
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with fe.open_operation_lock(blocking=False):
             result = run(payload)
-        print(json.dumps(result, ensure_ascii=False))
+        if not _write_bounded_json_stdout(result):
+            sys.exit(1)
     except Exception:
         # Provider errors may contain private URLs or credentials.
-        print(json.dumps({"status": "error", "message": "Calendar operation failed; check the account, connection and credential store."}))
+        _write_bounded_json_stdout(
+            {"status": "error", "message": "Calendar operation failed; check the account, connection and credential store."}
+        )
         sys.exit(1)

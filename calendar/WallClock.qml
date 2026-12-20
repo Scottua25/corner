@@ -24,4 +24,5 @@ Timer {
     arm()
   }
   Component.onCompleted: arm()
+  Component.onDestruction: stop()
 }

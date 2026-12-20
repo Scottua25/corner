@@ -151,5 +151,124 @@ class CalendarFeedTest(unittest.TestCase):
                     accounts.fe.fetch_calendar_item(original[0], datetime.now(), datetime.now())
             self.assertEqual(json.loads(config.read_text()), original)
 
+    def test_caldav_discover_rejects_cross_origin_hrefs_and_preserves_icloud_shards(self):
+        # 1) Generic CalDAV: same-origin collection kept, cross-origin/http/userinfo hrefs dropped.
+        def generic_propfind(url, origin, auth, props, depth="0"):
+            if "current-user-principal" in props:
+                return feed.parse_server_xml(
+                    '<d:multistatus xmlns:d="DAV:"><d:response><d:propstat><d:prop>'
+                    '<d:current-user-principal><d:href>/principals/user/</d:href></d:current-user-principal>'
+                    '</d:prop></d:propstat></d:response></d:multistatus>'
+                )
+            if "calendar-home-set" in props:
+                return feed.parse_server_xml(
+                    '<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:propstat><d:prop>'
+                    '<c:calendar-home-set><d:href>/calendars/user/</d:href></c:calendar-home-set>'
+                    '</d:prop></d:propstat></d:response></d:multistatus>'
+                )
+            return feed.parse_server_xml(
+                '<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">'
+                '<d:response><d:href>/calendars/user/work/</d:href><d:propstat><d:prop><d:displayname>Work</d:displayname><d:resourcetype><c:calendar/></d:resourcetype></d:prop></d:propstat></d:response>'
+                '<d:response><d:href>https://attacker.invalid/steal/</d:href><d:propstat><d:prop><d:displayname>Evil</d:displayname><d:resourcetype><c:calendar/></d:resourcetype></d:prop></d:propstat></d:response>'
+                '<d:response><d:href>http://dav.example.invalid/downgrade/</d:href><d:propstat><d:prop><d:displayname>Http</d:displayname><d:resourcetype><c:calendar/></d:resourcetype></d:prop></d:propstat></d:response>'
+                '<d:response><d:href>https://u:p@dav.example.invalid/cred/</d:href><d:propstat><d:prop><d:displayname>Userinfo</d:displayname><d:resourcetype><c:calendar/></d:resourcetype></d:prop></d:propstat></d:response>'
+                '</d:multistatus>'
+            )
+
+        with mock.patch.object(feed, 'caldav_propfind', side_effect=generic_propfind):
+            found = feed.caldav_discover({'name': 'Acct', 'caldavUrl': 'https://dav.example.invalid/', 'username': 'u', 'password': 'p'})
+        self.assertEqual(found, [{'name': 'Work', 'caldavUrl': 'https://dav.example.invalid/calendars/user/work/'}])
+
+        # 2) iCloud discovery: caldav.icloud.com -> p42-caldav.icloud.com shard works, cross-origin/non-443 dropped.
+        def icloud_propfind(url, origin, auth, props, depth="0"):
+            if "current-user-principal" in props:
+                return feed.parse_server_xml(
+                    '<d:multistatus xmlns:d="DAV:"><d:response><d:propstat><d:prop>'
+                    '<d:current-user-principal><d:href>https://p42-caldav.icloud.com/12345/principal/</d:href></d:current-user-principal>'
+                    '</d:prop></d:propstat></d:response></d:multistatus>'
+                )
+            if "calendar-home-set" in props:
+                return feed.parse_server_xml(
+                    '<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:propstat><d:prop>'
+                    '<c:calendar-home-set><d:href>https://p42-caldav.icloud.com/12345/calendars/</d:href></c:calendar-home-set>'
+                    '</d:prop></d:propstat></d:response></d:multistatus>'
+                )
+            return feed.parse_server_xml(
+                '<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">'
+                '<d:response><d:href>/12345/calendars/home/</d:href><d:propstat><d:prop><d:displayname>Home</d:displayname><d:resourcetype><c:calendar/></d:resourcetype></d:prop></d:propstat></d:response>'
+                '<d:response><d:href>https://p43-caldav.icloud.com/12345/calendars/work/</d:href><d:propstat><d:prop><d:displayname>Work</d:displayname><d:resourcetype><c:calendar/></d:resourcetype></d:prop></d:propstat></d:response>'
+                '<d:response><d:href>https://p42-caldav.icloud.com:8443/12345/calendars/port/</d:href><d:propstat><d:prop><d:displayname>BadPort</d:displayname><d:resourcetype><c:calendar/></d:resourcetype></d:prop></d:propstat></d:response>'
+                '<d:response><d:href>https://evil-icloud.com/steal/</d:href><d:propstat><d:prop><d:displayname>FakeIcloud</d:displayname><d:resourcetype><c:calendar/></d:resourcetype></d:prop></d:propstat></d:response>'
+                '</d:multistatus>'
+            )
+
+        with mock.patch.object(feed, 'caldav_propfind', side_effect=icloud_propfind):
+            found_icloud = feed.caldav_discover({'name': 'iCloud', 'caldavUrl': 'https://caldav.icloud.com/', 'username': 'u', 'password': 'p'})
+        self.assertEqual(found_icloud, [
+            {'name': 'Home', 'caldavUrl': 'https://p42-caldav.icloud.com/12345/calendars/home/'},
+            {'name': 'Work', 'caldavUrl': 'https://p43-caldav.icloud.com/12345/calendars/work/'},
+        ])
+
+    def test_caldav_persistence_and_request_boundaries_and_legacy_compatibility(self):
+        # Legacy pre-existing HTTPS CalDAV account without caldavOrigin remains usable.
+        url, origin, auth = feed.caldav_credentials({
+            'name': 'Legacy',
+            'caldavUrl': 'https://dav.example.invalid/cal/personal/',
+            'username': 'u',
+            'password': 'p',
+        })
+        self.assertEqual(origin, ('https', 'dav.example.invalid', 443))
+        self.assertTrue(auth.startswith('Basic '))
+
+        # Pinned caldavOrigin blocks tampered cross-origin caldavUrl before Basic Auth is sent.
+        with self.assertRaises(ValueError):
+            feed.caldav_credentials({
+                'name': 'Tampered',
+                'caldavOrigin': 'https://dav.example.invalid',
+                'caldavUrl': 'https://attacker.invalid/steal/',
+                'username': 'u',
+                'password': 'p',
+            })
+
+        # Pinned iCloud caldavOrigin allows legitimate iCloud shard HTTPS:443 URL.
+        url_ic, origin_ic, _ = feed.caldav_credentials({
+            'name': 'iCloud',
+            'caldavOrigin': 'https://caldav.icloud.com',
+            'caldavUrl': 'https://p42-caldav.icloud.com/12345/calendars/home/',
+            'username': 'u',
+            'password': 'p',
+        })
+        self.assertEqual(origin_ic, ('https', 'p42-caldav.icloud.com', 443))
+
+        # save_calendars refuses mismatched caldavOrigin/caldavUrl or non-HTTPS caldavUrl.
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(feed, 'CONFIG_PATH', tmp + '/calendars.json'):
+            with self.assertRaises(ValueError):
+                feed.save_calendars([{
+                    'name': 'Bad',
+                    'caldavOrigin': 'https://dav.example.invalid',
+                    'caldavUrl': 'https://attacker.invalid/steal/',
+                    'username': 'u',
+                    'password': 'p',
+                }])
+            with self.assertRaises(ValueError):
+                feed.save_calendars([{
+                    'name': 'BadScheme',
+                    'caldavUrl': 'http://dav.example.invalid/cal/',
+                    'username': 'u',
+                    'password': 'p',
+                }])
+            self.assertFalse(Path(tmp, 'calendars.json').exists())
+
+        # caldav_find_href ignores cross-origin .ics hrefs.
+        xml = (
+            '<d:multistatus xmlns:d="DAV:">'
+            '<d:response><d:href>https://attacker.invalid/evil.ics</d:href></d:response>'
+            '<d:response><d:href>/cal/good.ics</d:href></d:response>'
+            '</d:multistatus>'
+        )
+        with mock.patch.object(feed, 'caldav_request', return_value=(xml, None)):
+            found_href = feed.caldav_find_href('https://dav.example.invalid/cal/', ('https', 'dav.example.invalid', 443), 'Basic x', 'uid-1')
+        self.assertEqual(found_href, 'https://dav.example.invalid/cal/good.ics')
+
 
 if __name__ == '__main__': unittest.main()

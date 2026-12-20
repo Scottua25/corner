@@ -19,20 +19,25 @@ import "power" as PowerPanel
 import "audio" as AudioPanel
 import "weather" as WeatherPanel
 import "calendar" as CalendarPanel
+import "agents" as AgentsPanel
+import "music" as MusicPanel
 import "Settings.js" as Settings
 import "WorkspaceApps.js" as WorkspaceApps
 import "BatteryWarning.js" as BatteryWarning
 
 Item {
   id: root
+  property bool destroying: false
   property var barConfig: ({})
   property var shell: null
   property var manifest: null
   property var barWidgetRegistry: null
   property var pluginRegistry: null
+  property string omarchyPath: Quickshell.env("OMARCHY_PATH") || ""
   property bool barHidden: false
   property var preferences: Settings.normalize({})
   property var rawSettings: ({})
+  property bool settingsLoaded: false
   property bool settingsValid: true
   property string settingsError: ""
   property bool settingsDirty: false
@@ -43,7 +48,41 @@ Item {
   property string settingsWriteText: ""
   property var settingsWriterInstance: null
   readonly property string settingsDirectory: (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config") + "/omarchy-corner"
+  readonly property string settingsPath: settingsDirectory + "/settings.json"
+  readonly property int settingsMaxBytes: 262144
+  function utf8ByteLength(str) {
+    let text = String(str || ""), bytes = 0
+    for (let i = 0; i < text.length; i++) {
+      let code = text.charCodeAt(i)
+      if (code < 0x80) bytes += 1
+      else if (code < 0x800) bytes += 2
+      else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) { bytes += 4; i += 1 }
+      else bytes += 3
+    }
+    return bytes
+  }
+  function rearmSettingsWatch() {
+    if (destroying) return
+    settingsFile.watchChanges = false
+    settingsFile.path = ""
+    if (settingsDiskExists) {
+      Qt.callLater(function() {
+        if (!root || root.destroying || !root.settingsDiskExists) return
+        settingsFile.path = root.settingsPath
+        settingsFile.watchChanges = true
+      })
+    }
+  }
+  function loadSettings() {
+    if (destroying) return
+    settingsReadProc.startCommand([
+      "sh", "-c",
+      "if [ ! -e \"$1\" ] && [ ! -L \"$1\" ]; then exit 44; fi; [ -f \"$1\" ] && [ ! -L \"$1\" ] || exit 45; cat -- \"$1\"",
+      "corner-settings-read", settingsPath
+    ], true)
+  }
   function updateSetting(group, key, value) {
+    if (!settingsLoaded) { settingsError = "Settings are still loading; try again"; return }
     if (!settingsValid) { settingsError = "Fix the invalid settings file before saving"; return }
     value = Settings.inputValue(group, key, value)
     if (!Settings.valid(group, key, value)) { settingsError = "Invalid setting value"; return }
@@ -54,35 +93,119 @@ Item {
     rawSettings = next; preferences = Settings.normalize(next); settingsError = settingsConflict ? "Settings changed externally; reload to discard unsaved edits" : ""; settingsDirty = true; if (!settingsConflict) settingsSave.restart()
   }
   function resetSettings() {
-    if (!settingsValid) return
+    if (!settingsLoaded || !settingsValid) return
     let next = JSON.parse(JSON.stringify(rawSettings))
     for (let key of ["position", "clockFormat", "dateFormat", "quickControlsScale", "idleClockSize", "animations", "animationDuration", "hoverEnabled", "hoverExitDelay", "confirmPower"]) delete next[key]
-    let keys = { workspace: ["count", "orientation", "mode", "sidebarPosition"], controls: ["order", "hidden", "showWeather", "showCalendar", "showMedia"], calendar: ["enabled", "syncMinutes", "weekStart", "showUpcoming", "hiddenCalendars"], weather: ["enabled", "location", "units", "refreshMinutes"], indicators: ["persistent", "contextual", "caffeine", "dnd", "mute", "charging", "lowBattery"] }
+    let keys = { workspace: ["count", "orientation", "mode", "sidebarPosition"], controls: ["order", "hidden", "showWeather", "showCalendar", "showMedia", "showAgents"], agents: ["provider", "window"], music: ["mpdMode", "cardAction", "externalFrontend", "albumView", "rememberPosition"], calendar: ["enabled", "syncMinutes", "weekStart", "showUpcoming", "hiddenCalendars"], weather: ["enabled", "location", "units", "refreshMinutes"], indicators: ["persistent", "contextual", "caffeine", "dnd", "mute", "charging", "lowBattery"] }
     for (let group in keys) if (next[group] && typeof next[group] === "object" && !Array.isArray(next[group])) for (let key of keys[group]) delete next[group][key]
     if (JSON.stringify(next) === JSON.stringify(rawSettings)) return
     rawSettings = next; preferences = Settings.normalize(next); settingsDirty = true; if (!settingsConflict) settingsSave.restart()
   }
-  function retrySettings() { if (settingsValid && settingsDirty && !settingsSaving && !settingsConflict) settingsSave.restart() }
-  function reloadSettings() { settingsSave.stop(); settingsDirty = false; settingsConflict = false; settingsError = ""; settingsFile.reload() }
-  function recoverSettings() { if (!settingsValid && !settingsBackup.running) { settingsBackup.command = ["cp", "-p", "--", settingsDirectory + "/settings.json", settingsDirectory + "/settings.invalid." + Date.now() + ".json"]; settingsBackup.running = true } }
-  Timer { id: settingsSave; interval: 200; onTriggered: if (!root.settingsSaving && !root.settingsConflict && !settingsMkdir.running) settingsMkdir.running = true }
-  Process { id: settingsBackup; onExited: function(code) { if (code === 0) { root.settingsValid = true; root.settingsConflict = false; root.settingsDirty = true; root.settingsError = "Invalid file backed up; saving last valid preferences"; settingsSave.restart() } else root.settingsError = "Could not back up the invalid file; preferences were not replaced" } }
-  Process { id: settingsMkdir; command: ["mkdir", "-p", root.settingsDirectory]; onExited: function(code) { if (code === 0 && !root.settingsConflict) { root.settingsWriteText = JSON.stringify(root.rawSettings, null, 2) + "\n"; root.settingsSaving = true; root.settingsWriterInstance = settingsWriter.createObject(root); root.settingsWriterInstance.setText(root.settingsWriteText) } else if (code !== 0) root.settingsError = "Could not create settings directory; changes are not saved" } }
+  function retrySettings() { if (settingsLoaded && settingsValid && settingsDirty && !settingsSaving && !settingsConflict) settingsSave.restart() }
+  function reloadSettings() { settingsSave.stop(); settingsLoaded = false; settingsDirty = false; settingsConflict = false; settingsError = ""; loadSettings() }
+  function recoverSettings() {
+    if (settingsLoaded && !settingsValid && !settingsBackup.busy) {
+      settingsBackup.startCommand([
+        "sh", "-c",
+        "[ -f \"$1\" ] && [ ! -L \"$1\" ] && cp -p -- \"$1\" \"$2\"",
+        "corner-settings-backup", settingsPath, settingsDirectory + "/settings.invalid." + Date.now() + ".json"
+      ], false)
+    }
+  }
+  Timer {
+    id: settingsSave; interval: 200
+    onTriggered: {
+      if (!root.destroying && root.settingsLoaded && root.settingsValid && !root.settingsSaving && !root.settingsConflict && !settingsMkdir.busy) {
+        settingsMkdir.startCommand([
+          "sh", "-c",
+          "mkdir -p -- \"$1\" && { [ ! -e \"$2\" ] && [ ! -L \"$2\" ] || { [ -f \"$2\" ] && [ ! -L \"$2\" ]; }; }",
+          "corner-settings-dir", root.settingsDirectory, root.settingsPath
+        ], false)
+      }
+    }
+  }
+  BoundedProcess {
+    id: settingsBackup
+    maxBytes: 1024; timeoutMs: 4000
+    onCompleted: function(ok) {
+      if (!root || root.destroying) return
+      if (ok) { root.settingsValid = true; root.settingsConflict = false; root.settingsDirty = true; root.settingsError = "Invalid file backed up; saving last valid preferences"; settingsSave.restart() }
+      else root.settingsError = "Could not back up the invalid file; preferences were not replaced"
+    }
+  }
+  BoundedProcess {
+    id: settingsMkdir
+    maxBytes: 1024; timeoutMs: 4000
+    onCompleted: function(ok) {
+      if (!root || root.destroying) return
+      if (!ok) { root.settingsError = "Could not create settings directory; changes are not saved"; return }
+      if (!root.settingsLoaded || !root.settingsValid || root.settingsConflict || root.settingsSaving) return
+      let nextText = JSON.stringify(root.rawSettings, null, 2) + "\n"
+      if (root.utf8ByteLength(nextText) > root.settingsMaxBytes) { root.settingsError = "Settings exceed maximum size; changes are not saved"; return }
+      let writer = settingsWriter.createObject(root)
+      if (!writer) { root.settingsDirty = true; root.settingsError = "Could not save settings; changes are not saved"; return }
+      root.settingsWriteText = nextText
+      root.settingsSaving = true
+      root.settingsWriterInstance = writer
+      writer.setText(nextText)
+    }
+  }
   Component {
     id: settingsWriter
     FileView {
-      path: root.settingsDirectory + "/settings.json"; atomicWrites: true; blockLoading: true; printErrors: false
-      onSaved: { root.settingsSaving = false; root.settingsDiskText = root.settingsWriteText; root.settingsDiskExists = true; if (!root.settingsConflict && JSON.stringify(root.rawSettings, null, 2) + "\n" === root.settingsWriteText) { root.settingsDirty = false; root.settingsError = "" } else if (!root.settingsConflict) settingsSave.restart(); let writer = root.settingsWriterInstance; root.settingsWriterInstance = null; Qt.callLater(function() { writer.destroy() }) }
-      onSaveFailed: { root.settingsSaving = false; root.settingsDirty = true; root.settingsError = "Could not save settings; changes are not saved"; let writer = root.settingsWriterInstance; root.settingsWriterInstance = null; Qt.callLater(function() { writer.destroy() }) }
+      id: writerView
+      path: root.settingsPath; preload: false; blockLoading: false; atomicWrites: true; printErrors: false
+      onSaved: {
+        if (root && !root.destroying) {
+          root.settingsSaving = false; root.settingsDiskText = root.settingsWriteText; root.settingsDiskExists = true
+          root.rearmSettingsWatch()
+          if (!root.settingsConflict && JSON.stringify(root.rawSettings, null, 2) + "\n" === root.settingsWriteText) { root.settingsDirty = false; root.settingsError = "" }
+          else if (!root.settingsConflict && root.settingsValid) settingsSave.restart()
+        }
+        if (root && root.settingsWriterInstance === writerView) root.settingsWriterInstance = null
+        Qt.callLater(function() { if (writerView) writerView.destroy() })
+      }
+      onSaveFailed: {
+        if (root && !root.destroying) { root.settingsSaving = false; root.settingsDirty = true; root.settingsError = "Could not save settings; changes are not saved" }
+        if (root && root.settingsWriterInstance === writerView) root.settingsWriterInstance = null
+        Qt.callLater(function() { if (writerView) writerView.destroy() })
+      }
+    }
+  }
+  BoundedProcess {
+    id: settingsReadProc
+    maxBytes: root.settingsMaxBytes; timeoutMs: 4000
+    onCompleted: function(ok, output, exitCode) {
+      if (!root || root.destroying) return
+      root.settingsLoaded = true
+      if (!ok && exitCode === 44) {
+        if (root.settingsDirty && root.settingsDiskExists) { root.settingsConflict = true; settingsSave.stop(); root.settingsError = "Settings file was removed externally; reload to discard unsaved edits" }
+        else if (!root.settingsDirty) { root.settingsDiskText = ""; root.settingsDiskExists = false; root.rawSettings = ({}); root.preferences = Settings.normalize({}); root.settingsValid = true; root.settingsError = "" }
+        return
+      }
+      if (!ok) {
+        settingsSave.stop(); root.settingsValid = false
+        root.settingsError = exitCode === 45 ? "Invalid settings file; back it up before recovery" : "Could not read settings file"
+        console.warn("corner: invalid settings; retaining last valid values")
+        return
+      }
+      try {
+        let obj = JSON.parse(output)
+        if (!obj || typeof obj !== "object" || Array.isArray(obj)) throw new Error("not an object")
+        if (root.settingsDirty && output !== root.settingsDiskText && output !== root.settingsWriteText) { root.settingsConflict = true; settingsSave.stop(); root.settingsError = "Settings changed externally; reload to discard unsaved edits"; return }
+        if (root.settingsDirty) return
+        root.settingsDiskText = output; root.settingsDiskExists = true; root.rawSettings = obj; root.preferences = Settings.normalize(obj); root.settingsValid = true; root.settingsError = ""
+        root.rearmSettingsWatch()
+      } catch (e) {
+        settingsSave.stop(); root.settingsValid = false; root.settingsError = "Invalid settings file; back it up before recovery"; console.warn("corner: invalid settings; retaining last valid values")
+      }
     }
   }
   FileView {
     id: settingsFile
-    path: root.settingsDirectory + "/settings.json"
-    watchChanges: true; printErrors: false; blockLoading: true; atomicWrites: true
-    onFileChanged: reload()
-    onLoaded: { try { let data = text(); if (data.length > 262144) throw new Error("too large"); let obj = JSON.parse(data); if (!obj || typeof obj !== "object" || Array.isArray(obj)) throw new Error("not an object"); if (root.settingsDirty && data !== root.settingsDiskText && data !== root.settingsWriteText) { root.settingsConflict = true; settingsSave.stop(); root.settingsError = "Settings changed externally; reload to discard unsaved edits"; return } if (root.settingsDirty) return; root.settingsDiskText = data; root.settingsDiskExists = true; root.rawSettings = obj; root.preferences = Settings.normalize(obj); root.settingsValid = true; root.settingsError = "" } catch (e) { settingsSave.stop(); root.settingsValid = false; root.settingsError = "Invalid settings file; back it up before recovery"; console.warn("corner: invalid settings; retaining last valid values") } }
-    onLoadFailed: function(error) { if (error === FileViewError.FileNotFound) { if (root.settingsDirty && root.settingsDiskExists) { root.settingsConflict = true; settingsSave.stop(); root.settingsError = "Settings file was removed externally; reload to discard unsaved edits" } else if (!root.settingsDirty) { root.settingsDiskText = ""; root.settingsDiskExists = false; root.rawSettings = ({}); root.preferences = Settings.normalize({}); root.settingsValid = true; root.settingsError = "" } } else { root.settingsValid = false; root.settingsError = "Could not read settings file" } }
+    path: ""
+    preload: false; blockLoading: false; watchChanges: false; printErrors: false; atomicWrites: true
+    onFileChanged: if (!root.destroying) root.loadSettings()
   }
   readonly property string position: "bottom"
   readonly property string effectiveCorner: preferences.position
@@ -105,18 +228,70 @@ Item {
   function calendarDate(key) { let m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(key)); return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12).toLocaleDateString(Qt.locale(Commons.I18n.formatLocale), preferences.dateFormat) : "" }
   function calendarTime(value) { let m = /^(\d{1,2}):(\d{2})/.exec(String(value)); return m ? Qt.formatTime(new Date(2000, 0, 1, Number(m[1]), Number(m[2])), preferences.clockFormat) : "" }
   function openCalendarWeb() { Quickshell.execDetached(["python3", decodeURIComponent(String(Qt.resolvedUrl("calendar_backend/web_calendar.py")).replace(/^file:\/\//, ""))]) }
-  function readBrightness() { if (!brightnessRead.running) brightnessRead.running = true }
-  function setBrightness(v) { brightness = v; pendingBrightness = Math.round(v * 100); if (!brightnessSet.running) flushBrightness() }
-  property int pendingBrightness: -1
-  function flushBrightness() { if (pendingBrightness < 0) return; brightnessSet.command = ["omarchy-brightness-display", "--no-osd", pendingBrightness + "%"]; pendingBrightness = -1; brightnessSet.running = true }
-  Process { id: brightnessRead; command: ["brightnessctl", "-m"]; stdout: StdioCollector { onStreamFinished: { let m = text.match(/,(\d+)%/); if (m) root.brightness = Number(m[1])/100 } } }
-  Process { id: brightnessSet; onExited: root.flushBrightness() }
-  Process {
-    id: borderProbe; running: true
-    command: ["bash", "-c", "{ hyprctl -j getoption general:border_size; hyprctl -j getoption general:col.active_border; } | jq -s ."]
-    stdout: StdioCollector { onStreamFinished: { try { let a = JSON.parse(text); root.borderWidth = Math.max(0, a[0].int); let parts = String(a[1].gradient || "").trim().split(/\s+/), colors = []; for (let p of parts) { if (/^[0-9a-fA-F]{8}$/.test(p)) colors.push("#"+p); else if (/^-?\d+(\.\d+)?deg$/.test(p)) root.borderAngle = parseFloat(p) } if (colors.length) root.borderColors = colors } catch(e) { console.warn("corner: border settings unavailable", e) } } }
+  function readBrightness() { if (!destroying && !brightnessRead.busy) brightnessRead.startCommand(["brightnessctl", "-m"], false) }
+  function setBrightness(v) {
+    let clamped = Math.max(0.01, Math.min(1, Number(v) || 0.01))
+    brightness = clamped
+    pendingBrightness = Math.max(1, Math.min(100, Math.round(clamped * 100)))
+    if (!brightnessSet.busy) flushBrightness()
   }
-  Connections { target: Hyprland; function onRawEvent(event) { if (event.name === "configreloaded" && !borderProbe.running) borderProbe.running = true } }
+  property int pendingBrightness: -1
+  function flushBrightness() {
+    if (destroying || pendingBrightness < 0 || brightnessSet.busy) return
+    let target = pendingBrightness
+    pendingBrightness = -1
+    brightnessSet.startCommand(["omarchy-brightness-display", "--no-osd", target + "%"], false)
+  }
+  function probeBorder() {
+    if (destroying || borderProbe.busy) return
+    borderProbe.startCommand(["bash", "-c", "{ hyprctl -j getoption general:border_size; hyprctl -j getoption general:col.active_border; } | jq -s ."], false)
+  }
+  BoundedProcess {
+    id: brightnessRead
+    maxBytes: 4096; timeoutMs: 4000
+    onCompleted: function(ok, output) {
+      if (!root || root.destroying || !ok) return
+      let m = output.match(/,(\d+)%/)
+      if (m && root.pendingBrightness < 0 && !brightnessSet.busy) root.brightness = Math.max(0.01, Math.min(1, Number(m[1]) / 100))
+    }
+  }
+  BoundedProcess {
+    id: brightnessSet
+    maxBytes: 1024; timeoutMs: 8000
+    onCompleted: { if (root && !root.destroying && root.pendingBrightness >= 0) Qt.callLater(root.flushBrightness) }
+    onRunningChanged: { if (!running && root && !root.destroying && root.pendingBrightness >= 0) Qt.callLater(root.flushBrightness) }
+  }
+  BoundedProcess {
+    id: borderProbe
+    maxBytes: 16384; timeoutMs: 5000
+    onCompleted: function(ok, output) {
+      if (!root || root.destroying || !ok) return
+      try {
+        let a = JSON.parse(output)
+        if (!Array.isArray(a) || a.length < 2 || !a[0] || !a[1]) return
+        root.borderWidth = Math.max(0, Number(a[0].int) || 0)
+        let parts = String(a[1].gradient || "").trim().split(/\s+/), colors = []
+        for (let p of parts) {
+          if (/^[0-9a-fA-F]{8}$/.test(p)) colors.push("#" + p)
+          else if (/^-?\d+(\.\d+)?deg$/.test(p)) root.borderAngle = parseFloat(p)
+        }
+        if (colors.length) root.borderColors = colors
+      } catch (e) { console.warn("corner: border settings unavailable", e) }
+    }
+  }
+  Connections { target: Hyprland; function onRawEvent(event) { if (event && event.name === "configreloaded") root.probeBorder() } }
+  Component.onCompleted: { loadSettings(); probeBorder() }
+  Component.onDestruction: {
+    destroying = true
+    settingsSave.stop()
+    settingsReadProc.cancel()
+    settingsMkdir.cancel()
+    settingsBackup.cancel()
+    brightnessRead.cancel()
+    brightnessSet.cancel()
+    borderProbe.cancel()
+    if (settingsWriterInstance) { settingsWriterInstance.destroy(); settingsWriterInstance = null }
+  }
   property var scopes: []
   onPreferencesChanged: if (!preferences.hoverEnabled) for (let s of scopes) s.hover = false
   IpcHandler {
@@ -124,6 +299,9 @@ Item {
     function open(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.readBrightness() } }
     function refreshWeather(): void { if (root.scopes.length) root.scopes[0].weather.refresh() }
     function refreshCalendar(): void { calendarBackend.refresh() }
+    function refreshAgents(): void { agentsBackend.refresh() }
+    function agents(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "agents" } }
+    function music(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "music" } }
     function calendar(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "calendar" } }
     function weather(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "weather" } }
     function audio(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "audio" } }
@@ -133,21 +311,44 @@ Item {
     function session(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].openSession() } }
     function settings(): void { if (root.scopes.length) { root.scopes[0].pinned = true; root.scopes[0].view = "settings" } }
     function close(): void { for (let s of root.scopes) { s.closeAll() } }
-    function status(): string { return JSON.stringify({ build: root.manifest ? (root.manifest.cornerBuild || "") : "", screens: root.scopes.length, open: root.scopes.length ? root.scopes[0].pinned : false, weatherEnabled: root.preferences.weatherEnabled, weatherUpdated: root.scopes.length ? root.scopes[0].weather.updatedAt : 0, weatherFetching: root.scopes.length ? root.scopes[0].weather.fetching : false, view: root.scopes.length ? root.scopes[0].view : "", calendarEnabled: calendarBackend.enabled, calendarSyncing: calendarBackend.syncing, calendarLastSynced: calendarBackend.lastSynced, calendarDays: Object.keys(calendarBackend.eventsByDate).length, calendarUpcoming: !!calendarBackend.upcoming, calendarFailed: calendarBackend.failed, wifi: Networking.wifiEnabled, idleAvailable: !!root.idle, notificationsAvailable: !!root.notifications, sinkAvailable: !!root.sink, batteryAvailable: !!root.battery, externalPowerIndicator: root.scopes.length ? root.scopes[0].externalPowerIndicator : false, indicatorCharging: root.scopes.length ? root.scopes[0].indicatorCharging : false, batteryState: root.scopes.length ? root.scopes[0].power.powerState : "unavailable", batteryHealth: root.scopes.length ? root.scopes[0].power.batteryInfo.health : null, batteryChargeLimit: root.scopes.length ? root.scopes[0].power.batteryInfo.limit : null, mediaVisible: root.scopes.length ? root.scopes[0].media.visible : false, mediaPlaying: root.scopes.length ? root.scopes[0].media.playing : false, mediaSessions: root.scopes.length ? root.scopes[0].media.sources.length : 0, mediaProgressActive: root.scopes.length ? root.scopes[0].media.progressActive : false, mediaArtworkRequested: root.scopes.length ? root.scopes[0].media.artworkRequested : false, mediaArtworkReady: root.scopes.length ? root.scopes[0].media.artworkReady : false }) }
+    function status(): string { return JSON.stringify({ build: root.manifest ? (root.manifest.cornerBuild || "") : "", screens: root.scopes.length, open: root.scopes.length ? root.scopes[0].pinned : false, quickControlsScale: root.preferences.quickControlsScale, idleClockSize: root.preferences.idleClockSize, quickFactor: root.scopes.length ? root.scopes[0].quickFactor : 0, idleHeight: root.scopes.length ? root.scopes[0].idleHeight : 0, settingsDirty: root.settingsDirty, settingsError: root.settingsError, weatherEnabled: root.preferences.weatherEnabled, weatherUpdated: root.scopes.length ? root.scopes[0].weather.updatedAt : 0, weatherFetching: root.scopes.length ? root.scopes[0].weather.fetching : false, view: root.scopes.length ? root.scopes[0].view : "", calendarEnabled: calendarBackend.enabled, calendarSyncing: calendarBackend.syncing, calendarLastSynced: calendarBackend.lastSynced, calendarDays: Object.keys(calendarBackend.eventsByDate).length, calendarUpcoming: !!calendarBackend.upcoming, calendarFailed: calendarBackend.failed, agentsEnabled: root.preferences.showAgents, agentsAvailable: agentsBackend.available, agentsAlarming: agentsBackend.alarming, agentsProviders: agentsBackend.subscribedProviders.length, agentsRefreshing: agentsBackend.refreshing, wifi: Networking.wifiEnabled, wifiConnected: root.scopes.length ? root.scopes[0].network.connectedWifiSsid !== "" : false, idleAvailable: !!root.idle, notificationsAvailable: !!root.notifications, sinkAvailable: !!root.sink, batteryAvailable: !!root.battery, externalPowerIndicator: root.scopes.length ? root.scopes[0].externalPowerIndicator : false, indicatorCharging: root.scopes.length ? root.scopes[0].indicatorCharging : false, batteryIndicatorVisible: root.scopes.length ? root.scopes[0].batteryIndicator.visible : false, batteryIndicatorMode: root.scopes.length ? root.scopes[0].batteryIndicator.mode : "hidden", batteryIndicatorColor: root.scopes.length ? root.scopes[0].batteryIndicator.color : "", batteryState: root.scopes.length ? root.scopes[0].power.powerState : "unavailable", batteryHealth: root.scopes.length ? root.scopes[0].power.batteryInfo.health : null, batteryChargeLimit: root.scopes.length ? root.scopes[0].power.batteryInfo.limit : null, mediaVisible: root.scopes.length ? root.scopes[0].media.visible : false, mediaPlaying: root.scopes.length ? root.scopes[0].media.playing : false, mediaSessions: root.scopes.length ? root.scopes[0].media.sources.length : 0, mediaProgressActive: root.scopes.length ? root.scopes[0].media.progressActive : false, mediaArtworkRequested: root.scopes.length ? root.scopes[0].media.artworkRequested : false, mediaArtworkReady: root.scopes.length ? root.scopes[0].media.artworkReady : false, mpdAvailable: mpdBackend.available, mpdConnected: mpdBackend.connected, mpdState: mpdBackend.connected ? mpdBackend.status.state : "disconnected" }) }
   }
-  SystemClock { id: clock; precision: SystemClock.Minutes }
+  readonly property bool agentsViewOpen: {
+    for (let i = 0; i < scopes.length; i++) if (scopes[i] && scopes[i].pinned && scopes[i].view === "agents") return true
+    return false
+  }
+  readonly property bool anyScopePinned: {
+    for (let i = 0; i < scopes.length; i++) if (scopes[i] && scopes[i].pinned) return true
+    return false
+  }
+  readonly property string activePinnedView: {
+    for (let i = 0; i < scopes.length; i++) if (scopes[i] && scopes[i].pinned) return scopes[i].view
+    return "dashboard"
+  }
+  readonly property bool musicSettingsOpen: {
+    for (let i = 0; i < scopes.length; i++) if (scopes[i] && scopes[i].pinned && scopes[i].view === "settings" && scopes[i].settingsCategory === "Music") return true
+    return false
+  }
+  CalendarPanel.WallClock { id: clock; step: 60000 }
   CalendarPanel.Backend { id: calendarBackend; enabled: root.preferences.calendarEnabled; syncMinutes: root.preferences.calendarSyncMinutes; hiddenCalendars: root.preferences.calendarHidden; clockFormat: root.preferences.clockFormat; dateFormat: root.preferences.dateFormat; now: clock.date }
+  AgentsPanel.Backend { id: agentsBackend; enabled: root.preferences.showAgents || root.agentsViewOpen; panelVisible: root.agentsViewOpen; pillProvider: root.preferences.agentsProvider; pillWindow: root.preferences.agentsWindow; barConfig: root.barConfig; barWidgetRegistry: root.barWidgetRegistry; omarchyPath: root.omarchyPath }
+  MusicPanel.Backend { id: mpdBackend; enabled: root.preferences.musicMpdMode !== "off"; surfacePinned: root.anyScopePinned; activeView: root.activePinnedView; mediaCardVisible: root.preferences.showMedia; musicSettingsVisible: root.musicSettingsOpen; rememberPosition: root.preferences.musicRememberPosition; defaultAlbumView: root.preferences.musicAlbumView }
   PwObjectTracker { objects: [root.sink] }
   Variants {
     model: Quickshell.screens
     delegate: Scope {
       id: scope
+      property bool destroying: false
       required property var modelData
       readonly property bool leftEdge: root.effectiveCorner.endsWith("-left")
       readonly property bool topEdge: root.effectiveCorner.startsWith("top-")
       readonly property var weather: weatherView
       readonly property var power: powerView
+      readonly property var network: networkView
       readonly property var media: mediaCard
+      readonly property var music: musicViewLoader.item
+      readonly property var musicBackend: mpdBackend
+      readonly property string settingsCategory: settingsView.category
       property bool pinned: false
       property bool hover: false
       property int previewWorkspace: -1
@@ -155,7 +356,7 @@ Item {
       readonly property var workspaceApps: pinned && view === "dashboard" ? WorkspaceApps.forWorkspace(Hyprland.toplevels.values, displayedWorkspace) : []
       function workspaceHover(id, hovered) { if (hovered) { workspacePreviewExit.stop(); previewWorkspace = id } else if (previewWorkspace === id) workspacePreviewExit.restart() }
       Timer { id: workspacePreviewExit; interval: 75; onTriggered: scope.previewWorkspace = -1 }
-      onViewChanged: if (view !== "dashboard") { workspacePreviewExit.stop(); previewWorkspace = -1 }
+      onViewChanged: { if (view !== "dashboard") { workspacePreviewExit.stop(); previewWorkspace = -1 } else if (pinned) Qt.callLater(function() { if (scope && !scope.destroying && scope.pinned && keyFocus) keyFocus.forceActiveFocus() }) }
       property bool focusPrimed: false
       property var focusBaseline: null
       readonly property var workspaceIds: {
@@ -170,15 +371,21 @@ Item {
       readonly property bool awakeIndicator: root.preferences.caffeineIndicator && !!root.idle && root.idle.stayAwake
       readonly property bool dndIndicator: root.preferences.dndIndicator && !!root.notifications && root.notifications.doNotDisturb
       readonly property bool muteIndicator: root.preferences.muteIndicator && !!root.sink && !!root.sink.audio && root.sink.audio.muted
-      readonly property bool batteryIndicator: root.preferences.contextualIndicators && !!root.battery && root.battery.ready && root.battery.isLaptopBattery && UPower.onBattery && root.battery.percentage <= 0.2
-      readonly property bool externalPowerIndicator: root.preferences.externalPowerIndicator && !!root.battery && root.battery.ready && root.battery.isPresent && root.battery.isLaptopBattery && !UPower.onBattery
-      readonly property bool indicatorCharging: externalPowerIndicator && root.battery.state === UPowerDeviceState.Charging
-      readonly property string boltState: BatteryWarning.state(!!root.battery && root.battery.ready && root.battery.isPresent && root.battery.isLaptopBattery, UPower.onBattery, !!root.battery && root.battery.state === UPowerDeviceState.Charging, root.battery ? root.battery.percentage : NaN, root.preferences.externalPowerIndicator, root.preferences.lowBatteryWarning)
-      readonly property int indicatorCount: (awakeIndicator ? 1 : 0) + (dndIndicator ? 1 : 0) + (muteIndicator ? 1 : 0) + (batteryIndicator ? 1 : 0)
+      readonly property bool batteryReady: !!root.battery && root.battery.ready && root.battery.isPresent && root.battery.isLaptopBattery
+      readonly property bool batteryCharging: batteryReady && !UPower.onBattery && root.battery.state === UPowerDeviceState.Charging
+      readonly property var batteryIndicator: BatteryWarning.describe(batteryReady, UPower.onBattery, batteryCharging, root.battery ? root.battery.percentage : NaN, root.preferences.externalPowerIndicator, root.preferences.lowBatteryWarning)
+      readonly property bool externalPowerIndicator: batteryIndicator.mode === "charging" || batteryIndicator.mode === "external"
+      readonly property bool indicatorCharging: batteryIndicator.mode === "charging"
+      readonly property int indicatorCount: (awakeIndicator ? 1 : 0) + (dndIndicator ? 1 : 0) + (muteIndicator ? 1 : 0) + (batteryIndicator.visible ? 1 : 0)
       property bool canSuspend: false
       property bool canHibernate: false
       property string pendingSessionAction: ""
-      function openSession() { pendingSessionAction = ""; view = "session"; if (!sleepCapabilities.running) sleepCapabilities.running = true }
+      function openSession() {
+        pendingSessionAction = ""; view = "session"
+        if (!destroying && !sleepCapabilities.busy) {
+          sleepCapabilities.startCommand(["bash", "-c", "if ! omarchy-sleep-disabled; then if ! omarchy-toggle-enabled suspend-off; then echo suspend; fi; if omarchy-hibernation-available; then echo hibernate; fi; fi"], false)
+        }
+      }
       function sessionAction(action) {
         if (action === "logout" || action === "reboot" || action === "shutdown") { pendingSessionAction = action; if (!root.preferences.confirmPower) confirmSessionAction(); return }
         let command = action === "lock" ? ["omarchy-system-lock"] : action === "suspend" && canSuspend ? ["systemctl", "suspend"] : action === "hibernate" && canHibernate ? ["systemctl", "hibernate"] : []
@@ -189,19 +396,33 @@ Item {
         if (["logout", "reboot", "shutdown"].indexOf(action) < 0) return
         pendingSessionAction = ""; closeAll(); Quickshell.execDetached(["omarchy-system", action])
       }
-      Process {
+      BoundedProcess {
         id: sleepCapabilities
-        command: ["bash", "-c", "if ! omarchy-sleep-disabled; then if ! omarchy-toggle-enabled suspend-off; then echo suspend; fi; if omarchy-hibernation-available; then echo hibernate; fi; fi"]
-        stdout: StdioCollector { onStreamFinished: { scope.canSuspend = text.split(/\s+/).indexOf("suspend") >= 0; scope.canHibernate = text.split(/\s+/).indexOf("hibernate") >= 0 } }
+        maxBytes: 1024; timeoutMs: 5000
+        onCompleted: function(ok, output) {
+          if (!scope || scope.destroying || !ok) return
+          let tokens = output.split(/\s+/)
+          scope.canSuspend = tokens.indexOf("suspend") >= 0
+          scope.canHibernate = tokens.indexOf("hibernate") >= 0
+        }
       }
       readonly property real quickFactor: Math.min(root.preferences.quickControlsScale / 100, win.width / (quickActions.implicitWidth + 24 + (muteIndicator ? 40 : 0)), win.height / 60)
       readonly property real idleHeight: Math.max(26, Math.ceil(heroClock.implicitHeight * ((scope.pinned ? 14 : root.preferences.idleClockSize) / 30)) + 8)
       readonly property real idleWidth: Math.ceil(heroClock.implicitWidth * ((scope.pinned ? 14 : root.preferences.idleClockSize) / 30)) + 24
-      readonly property real toolHeight: view === "settings" ? settingsView.preferredContentHeight : view === "network" ? networkView.preferredContentHeight : view === "bluetooth" ? bluetoothView.preferredContentHeight : view === "power" ? powerView.preferredContentHeight : view === "weather" ? weatherView.preferredContentHeight : view === "calendar" ? calendarView.preferredContentHeight : audioView.preferredContentHeight
+      readonly property real musicPreferredHeight: Math.max(384, Math.round(Math.min(win.height, Math.max(460, Math.round(win.height * 0.72)))) - 76 - (scope.topEdge ? 36 : 0))
+      readonly property real toolHeight: view === "settings" ? settingsView.preferredContentHeight : view === "network" ? networkView.preferredContentHeight : view === "bluetooth" ? bluetoothView.preferredContentHeight : view === "power" ? powerView.preferredContentHeight : view === "weather" ? weatherView.preferredContentHeight : view === "calendar" ? calendarView.preferredContentHeight : view === "agents" ? agentsView.preferredContentHeight : view === "music" ? (musicViewLoader.item ? musicViewLoader.item.preferredContentHeight : musicPreferredHeight) : audioView.preferredContentHeight
       property string view: "dashboard"
       function closeAll() { pinned = false; view = "dashboard"; resetMenu() }
-      Component.onCompleted: root.scopes = root.scopes.concat([scope])
-      Component.onDestruction: root.scopes = root.scopes.filter(s => s !== scope)
+      Component.onCompleted: if (root) root.scopes = root.scopes.concat([scope])
+      Component.onDestruction: {
+        destroying = true
+        workspacePreviewExit.stop()
+        hoverTransfer.stop()
+        focusPrime.stop()
+        sleepCapabilities.cancel()
+        resetMenu()
+        if (root) root.scopes = root.scopes.filter(s => s !== scope)
+      }
       property var trayItem: null
       property var trayMenu: null
       property var submenuStack: []
@@ -214,6 +435,12 @@ Item {
       // Match Omarchy KeyboardPanel: acquire focus on an already-mapped
       // surface, then release the exclusive grab so Hyprland handles binds.
       Timer { id: focusPrime; interval: 75; onTriggered: if (scope.pinned) scope.focusPrimed = true }
+      Connections {
+        target: mpdBackend
+        function onExternalFrontendLaunched() {
+          if (scope && !scope.destroying && scope.pinned) scope.closeAll()
+        }
+      }
       Connections {
         target: Hyprland
         function onActiveToplevelChanged() {
@@ -261,7 +488,28 @@ Item {
             opacity: scope.hover || scope.pinned ? 0 : 1
             visible: opacity > 0; enabled: !scope.hover && !scope.pinned
             Behavior on opacity { NumberAnimation { duration: Commons.Style.duration(120) } }
-            Island.BarGlyph { visible: scope.batteryIndicator; width: visible ? 24 : 0; glyph: root.battery && root.battery.state === UPowerDeviceState.Charging ? "󰂄" : "󰂎"; color: root.battery && UPower.onBattery ? Commons.Color.urgent : Commons.Color.accent; glyphFont: Commons.Style.font.family; Accessible.role: Accessible.Button; Accessible.name: "Open power management"; onClicked: { scope.pinned = true; scope.view = "power" } }
+            BatteryIndicator {
+              visible: scope.batteryIndicator.visible
+              width: visible ? 24 : 0
+              active: !scope.hover && !scope.pinned
+              level: scope.batteryIndicator.level
+              percentText: scope.batteryIndicator.percentText
+              indicatorColor: scope.batteryIndicator.color || Commons.Color.accent
+              symbol: scope.batteryIndicator.symbol
+              chargingSweep: scope.batteryIndicator.sweep
+              criticalFlash: scope.batteryIndicator.flash
+              animationsEnabled: root.preferences.animations !== "off" && Commons.Style.duration(1000) > 0
+              hoverDuration: Commons.Style.duration(110)
+              transitionDuration: Commons.Style.duration(180)
+              sweepPauseDuration: Commons.Style.duration(1400)
+              sweepDuration: Commons.Style.duration(900)
+              flashDuration: Commons.Style.duration(1000)
+              textFont: Commons.Style.font.family
+              glyphFont: Commons.Style.font.family
+              Accessible.role: Accessible.Button
+              Accessible.name: scope.batteryIndicator.accessibleName
+              onClicked: { scope.pinned = true; scope.view = "power" }
+            }
             Island.BarGlyph { visible: scope.awakeIndicator; width: visible ? 24 : 0; glyph: "󰅶"; color: Commons.Color.accent; glyphFont: Commons.Style.font.family; Accessible.role: Accessible.Button; Accessible.name: "Disable stay awake"; onClicked: if (root.idle) root.idle.setIdleEnabled(true) }
             Island.BarGlyph { visible: scope.dndIndicator; width: visible ? 24 : 0; glyph: "󰂛"; color: Commons.Color.accent; glyphFont: Commons.Style.font.family; Accessible.role: Accessible.Button; Accessible.name: "Disable do not disturb"; onClicked: if (root.notifications) root.notifications.setDoNotDisturb(false) }
             Island.BarGlyph { visible: scope.muteIndicator; width: visible ? 24 : 0; glyph: "󰖁"; color: Commons.Color.accent; glyphFont: Commons.Style.font.family; Accessible.role: Accessible.Button; Accessible.name: "Unmute audio"; onClicked: if (root.sink && root.sink.audio) root.sink.audio.muted = false }
@@ -324,13 +572,14 @@ Item {
                 width: parent.width - (root.preferences.workspaceOrientation === "vertical" ? 38 : 0); spacing: 8
             Island.ControlCenter {
               width: parent.width; active: scope.pinned
-              wifiOn: Networking.wifiEnabled; btOn: !!root.adapter && root.adapter.enabled
+              wifiOn: Networking.wifiEnabled; wifiName: networkView.connectedWifiSsid; btOn: !!root.adapter && root.adapter.enabled
               stayAwake: !!root.idle && root.idle.stayAwake; dnd: !!root.notifications && root.notifications.doNotDisturb
               brightness: root.brightness; volume: root.sink && root.sink.audio ? root.sink.audio.volume : 0; muted: root.sink && root.sink.audio ? root.sink.audio.muted : false
-              accent: Commons.Color.accent; textColor: root.ink; subColor: Qt.alpha(root.ink, 0.6)
+              accent: Commons.Color.accent; textColor: root.ink; subColor: Qt.alpha(root.ink, 0.6); red: Commons.Color.urgent
               textFont: Commons.Style.font.family; glyphFont: Commons.Style.font.family
               audioAvailable: !!root.sink && !!root.sink.audio; wifiAvailable: Networking.backend === NetworkBackendType.NetworkManager; btAvailable: !!root.adapter; idleAvailable: !!root.idle; dndAvailable: !!root.notifications
               controlOrder: root.preferences.controlOrder; hiddenControls: root.preferences.hiddenControls
+              agentsVisible: root.preferences.showAgents; agentsAvailable: agentsBackend.available; agentsAlarming: agentsBackend.alarming; agentsSub: agentsBackend.pillSubtitle; agentsProviderLabel: agentsBackend.pillProviderText; agentsUsageLabel: agentsBackend.pillUsageText
               batteryAvailable: !!root.battery && root.battery.ready && root.battery.isLaptopBattery
               batteryState: root.battery ? Math.round(root.battery.percentage * 100) + "% · " + (UPower.onBattery ? "On battery" : root.battery.state === UPowerDeviceState.Charging ? "Charging" : root.battery.state === UPowerDeviceState.FullyCharged && root.battery.percentage >= 0.995 ? "Charged" : "Plugged in · not charging") : ""
               powerProfile: powerView.activeProfile; bgForAccent: root.bg
@@ -338,6 +587,7 @@ Item {
               onManageBt: scope.view = "bluetooth"
               onManagePower: scope.view = "power"
               onManageAudio: scope.view = "audio"
+              onManageAgents: scope.view = "agents"
               onToggleMute: if (root.sink && root.sink.audio) root.sink.audio.muted = !root.sink.audio.muted
               onToggleWifi: Networking.wifiEnabled = !Networking.wifiEnabled
               onToggleBt: if (root.adapter) Quickshell.execDetached(["omarchy-bluetooth-power", root.adapter.enabled ? "off" : "on"])
@@ -390,8 +640,13 @@ Item {
               id: mediaCard
               width: parent.width; active: scope.pinned && scope.view === "dashboard"
               showMedia: root.preferences.showMedia; mediaService: root.mediaService
+              musicBackend: mpdBackend
+              musicCardAction: root.preferences.musicCardAction
+              musicExternalFrontend: root.preferences.musicExternalFrontend
               foreground: root.ink; accent: Commons.Color.accent; fontFamily: Commons.Style.font.family
               onDismissRequested: scope.closeAll()
+              onOpenMusicRequested: { mediaCard.selectNativeMpd(); scope.view = "music" }
+              onOpenExternalMusicRequested: mpdBackend.launchExternalFrontend(root.preferences.musicExternalFrontend)
             }
             Item {
               width: parent.width; height: 24
@@ -522,6 +777,33 @@ Item {
           }
           Column {
             anchors.fill: parent; anchors.margins: 16; anchors.topMargin: scope.topEdge ? 52 : 16; spacing: 8
+            visible: scope.pinned && scope.view === "agents"
+            MiniButton { label: "‹"; tip: "Back to dashboard"; onClicked: scope.view = "dashboard" }
+            AgentsPanel.Panel { id: agentsView; width: parent.width; height: parent.height - 44; backend: agentsBackend; viewActive: scope.pinned && scope.view === "agents"; bar: networkBar; onBackRequested: scope.closeAll(); onCloseRequested: scope.closeAll() }
+          }
+          Loader {
+            id: musicViewLoader
+            anchors.fill: parent; anchors.margins: 16; anchors.topMargin: scope.topEdge ? 52 : 16; anchors.bottomMargin: !scope.topEdge ? 44 : 16
+            active: scope.pinned && scope.view === "music"
+            visible: active
+            source: "music/Panel.qml"
+            onLoaded: {
+              if (!item) return
+              item.backend = mpdBackend
+              item.viewActive = Qt.binding(function() { return scope.pinned && scope.view === "music" })
+              item.externalFrontend = Qt.binding(function() { return root.preferences.musicExternalFrontend })
+              item.maxPanelHeight = Qt.binding(function() { return Math.min(win.height, Math.max(460, Math.round(win.height * 0.72))) })
+              item.topEdge = Qt.binding(function() { return scope.topEdge })
+              item.foreground = Qt.binding(function() { return root.ink })
+              item.accent = Qt.binding(function() { return Commons.Color.accent })
+              item.fontFamily = Qt.binding(function() { return Commons.Style.font.family })
+              item.backToDashboardRequested.connect(function() { mediaCard.selectNativeMpd(); scope.view = "dashboard" })
+              item.closeRequested.connect(function() { scope.closeAll() })
+              if (scope.pinned && scope.view === "music") item.focusPanel()
+            }
+          }
+          Column {
+            anchors.fill: parent; anchors.margins: 16; anchors.topMargin: scope.topEdge ? 52 : 16; spacing: 8
             visible: scope.pinned && scope.view === "weather"
             MiniButton { label: "‹"; tip: "Back to dashboard"; onClicked: scope.view = "dashboard" }
             WeatherPanel.Panel {
@@ -565,7 +847,7 @@ Item {
               MiniButton { label: "‹"; tip: "Back to dashboard"; onClicked: scope.view = "dashboard" }
               Text { anchors.verticalCenter: parent.verticalCenter; text: "Settings"; textFormat: Text.PlainText; color: root.ink; font.pixelSize: 15; font.bold: true }
             }
-            SettingsPanel { id: settingsView; width: parent.width; height: Math.max(0, parent.height - 44); preferences: root.preferences; calendarSources: calendarBackend.availableCalendars; calendarAccounts: calendarBackend.accountItems; calendarBusy: calendarBackend.accountBusy; calendarSyncing: calendarBackend.syncing; calendarResultSerial: calendarBackend.accountResultSerial; calendarResultAction: calendarBackend.accountResultAction; calendarResultSucceeded: calendarBackend.accountResultSucceeded; calendarMessage: calendarBackend.accountMessage; calendarSyncFailed: calendarBackend.failed; calendarStatusKnown: calendarBackend.sourceStatuses.length > 0; previewTime: clock.date; version: root.manifest && root.manifest.version ? root.manifest.version : "1.1.1"; errorText: root.settingsError; settingsValid: root.settingsValid; settingsDirty: root.settingsDirty; settingsSaving: root.settingsSaving; settingsConflict: root.settingsConflict; onChange: (group, key, value) => root.updateSetting(group, key, value); onResetRequested: root.resetSettings(); onRetryRequested: root.retrySettings(); onReloadRequested: root.reloadSettings(); onRecoverRequested: root.recoverSettings(); onAccountRequest: (action, data) => calendarBackend.accountRequest(action, data) }
+            SettingsPanel { id: settingsView; width: parent.width; height: Math.max(0, parent.height - 44); preferences: root.preferences; calendarSources: calendarBackend.availableCalendars; calendarAccounts: calendarBackend.accountItems; agentsProviders: agentsBackend.subscribedProviders; agentsAvailable: agentsBackend.available; agentsPillPreview: agentsBackend.pillSubtitle; agentsNowMs: agentsBackend.nowMs; musicConnected: mpdBackend.connected; musicAvailable: mpdBackend.available; musicEndpointLabel: mpdBackend.endpointLabel; musicError: mpdBackend.lastError; musicVolume: mpdBackend.status.volume; musicVolumeSupported: mpdBackend.connected && mpdBackend.status.volumeSupported && mpdBackend.capabilities.setvol !== false; musicOutputs: mpdBackend.outputs; musicOutputsSupported: mpdBackend.connected && mpdBackend.capabilities.outputs !== false; musicLibraryUpdating: mpdBackend.libraryUpdating; musicLibraryUpdateStatus: mpdBackend.libraryUpdateStatus; musicUpdateSupported: mpdBackend.connected && mpdBackend.capabilities.update !== false; musicDetectedFrontends: mpdBackend.detectedFrontends; musicFrontendError: mpdBackend.frontendLaunchError; calendarBusy: calendarBackend.accountBusy; calendarSyncing: calendarBackend.syncing; calendarResultSerial: calendarBackend.accountResultSerial; calendarResultAction: calendarBackend.accountResultAction; calendarResultSucceeded: calendarBackend.accountResultSucceeded; calendarMessage: calendarBackend.accountMessage; calendarSyncFailed: calendarBackend.failed; calendarStatusKnown: calendarBackend.sourceStatuses.length > 0; previewTime: clock.date; version: root.manifest && root.manifest.version ? root.manifest.version : "1.3.0"; errorText: root.settingsError; settingsValid: root.settingsValid; settingsDirty: root.settingsDirty; settingsSaving: root.settingsSaving; settingsConflict: root.settingsConflict; onChange: (group, key, value) => root.updateSetting(group, key, value); onResetRequested: root.resetSettings(); onRetryRequested: root.retrySettings(); onReloadRequested: root.reloadSettings(); onRecoverRequested: root.recoverSettings(); onAccountRequest: (action, data) => calendarBackend.accountRequest(action, data); onMusicVolumeRequested: value => mpdBackend.setVolume(value); onMusicOutputToggleRequested: (id, enabled) => mpdBackend.setOutputEnabled(id, enabled); onMusicUpdateLibraryRequested: mpdBackend.updateLibrary() }
           }
           QtObject {
             id: networkBar
@@ -601,14 +883,6 @@ Item {
             x: scope.leftEdge ? idleRight + (quickLeft - idleRight) * progress : surface.width - rightOffset - width * factor
             y: scope.topEdge ? bottomOffset : surface.height - bottomOffset - height * factor
           }
-          PowerBolt {
-            id: chargingBolt
-            z: 2; powerState: scope.boltState
-            cycleDuration: root.preferences.animations === "off" ? 0 : Commons.Style.duration(1000)
-            x: scope.leftEdge ? heroClock.x - width - 3 : heroClock.x + heroClock.width * heroClock.factor + 3
-            y: heroClock.y + heroClock.height * heroClock.factor / 2 - height / 2
-            font.family: Commons.Style.font.family; font.pixelSize: Math.max(1, 11 * (1 + (scope.quickFactor - 1) * heroClock.progress))
-          }
           Text {
             id: dashboardDate
             x: scope.leftEdge ? 14 + heroClock.implicitWidth * (14 / 30) + 24 : parent.width - 14 - heroClock.implicitWidth * (14 / 30) - 24 - width
@@ -631,11 +905,11 @@ Item {
             hoverEnabled: true; cursorShape: Qt.PointingHandCursor
             onEntered: { if (root.preferences.hoverEnabled) { hoverTransfer.stop(); scope.hover = true } }
             onExited: if (scope.hover) hoverTransfer.restart()
-            onClicked: { scope.pinned = true; root.readBrightness(); Qt.callLater(function() { keyFocus.forceActiveFocus() }) }
+            onClicked: { scope.pinned = true; root.readBrightness(); Qt.callLater(function() { if (scope && !scope.destroying && scope.pinned && keyFocus) keyFocus.forceActiveFocus() }) }
           }
         }
         Item { id: keyFocus; focus: true; Keys.onEscapePressed: { if (scope.trayMenu) scope.backMenu(); else scope.closeAll() } }
-        Connections { target: scope; function onPinnedChanged() { scope.focusPrimed = false; focusPrime.stop(); if (scope.pinned) { scope.focusBaseline = Hyprland.activeToplevel; focusPrime.restart(); Qt.callLater(function() { keyFocus.forceActiveFocus() }) } else { scope.focusBaseline = null; workspacePreviewExit.stop(); scope.previewWorkspace = -1 } } }
+        Connections { target: scope; function onPinnedChanged() { scope.focusPrimed = false; focusPrime.stop(); if (scope.pinned) { scope.focusBaseline = Hyprland.activeToplevel; focusPrime.restart(); Qt.callLater(function() { if (scope && !scope.destroying && scope.pinned) { if (scope.view === "music" && musicViewLoader.item) musicViewLoader.item.focusPanel(); else if (keyFocus) keyFocus.forceActiveFocus() } }) } else { scope.focusBaseline = null; workspacePreviewExit.stop(); scope.previewWorkspace = -1 } } }
       }
     }
   }

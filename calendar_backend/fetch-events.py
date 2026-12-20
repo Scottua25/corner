@@ -25,6 +25,7 @@ import threading
 import urllib.request
 import urllib.parse
 import urllib.error
+from contextlib import contextmanager
 from datetime import datetime, date, time as dt_time, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor
 from xml.etree import ElementTree as ET
@@ -127,13 +128,106 @@ class NoDrainRedirectHandler(urllib.request.HTTPRedirectHandler):
 urllib.request.install_opener(urllib.request.build_opener(NoDrainRedirectHandler))
 
 
+def _split_unfollowed_path(file_path):
+    """Split a path without resolving symlinks on the final path component."""
+    if not isinstance(file_path, str) or not file_path or "\x00" in file_path:
+        raise ValueError("Invalid file path")
+    abs_path = os.path.abspath(file_path)
+    dir_name = os.path.dirname(abs_path)
+    file_name = os.path.basename(abs_path)
+    if not file_name or file_name in (".", ".."):
+        raise ValueError(f"Invalid file path: {file_path}")
+    return dir_name, file_name
+
+
+@contextmanager
+def open_operation_lock(blocking=True):
+    """Acquire the calendar operation lock without following symlinks."""
+    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+    lock_dir = os.path.abspath(STATE_DIR)
+    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    dir_fd = os.open(lock_dir, dir_flags)
+    lock_fd = -1
+    try:
+        dir_stat = os.fstat(dir_fd)
+        if not stat.S_ISDIR(dir_stat.st_mode) or dir_stat.st_uid != os.getuid():
+            raise PermissionError(f"Unsafe lock directory: {lock_dir}")
+        lock_flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+        lock_fd = os.open("operation.lock", lock_flags, 0o600, dir_fd=dir_fd)
+        lock_stat = os.fstat(lock_fd)
+        if not stat.S_ISREG(lock_stat.st_mode):
+            raise ValueError("Lock path is not a regular file")
+        if lock_stat.st_uid != os.getuid():
+            raise PermissionError("Lock file is not owned by the current user")
+        os.fchmod(lock_fd, 0o600)
+        mode = fcntl.LOCK_EX if blocking else (fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(lock_fd, mode)
+        yield lock_fd
+    finally:
+        if lock_fd >= 0:
+            os.close(lock_fd)
+        os.close(dir_fd)
+
+
+def validate_calendar_url(value, allow_webcal=True):
+    """Validate an HTTPS (or webcal/webcals) calendar URL without embedded credentials or control chars."""
+    url = str(value or "").strip()
+    if not url or len(url) > 4096:
+        raise ValueError("An HTTPS calendar URL without embedded credentials is required")
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F or ch.isspace() for ch in url):
+        raise ValueError("Calendar URL contains invalid characters")
+    parsed = urllib.parse.urlsplit(url)
+    allowed_schemes = ("https", "webcal", "webcals") if allow_webcal else ("https",)
+    if parsed.scheme not in allowed_schemes or not parsed.hostname:
+        raise ValueError("An HTTPS calendar URL without embedded credentials is required")
+    if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
+        raise ValueError("Credentials embedded in calendar URLs are not supported")
+    # Accessing parsed.port validates the numeric port range (raises ValueError if malformed).
+    _ = parsed.port
+    return url
+
+
+def read_local_ics_file(path_or_url, max_bytes=MAX_ICAL_BYTES):
+    """Read a local regular non-symlink ICS file without blocking on FIFOs or device nodes."""
+    raw_value = str(path_or_url or "").strip()
+    if not raw_value or len(raw_value) > 4096 or "\x00" in raw_value or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw_value):
+        raise ValueError("Invalid local calendar path")
+    if raw_value.startswith("file://"):
+        parsed = urllib.parse.urlsplit(raw_value)
+        if parsed.netloc not in ("", "localhost") or parsed.query or parsed.fragment:
+            raise ValueError("Unsupported file:// calendar URL")
+        path = urllib.parse.unquote(parsed.path)
+    else:
+        path = raw_value
+    if not path or "\x00" in path or not os.path.isabs(path):
+        raise ValueError("Local calendar path must be an absolute path")
+    dir_name, file_name = _split_unfollowed_path(path)
+    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    file_flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    dir_fd = os.open(dir_name, dir_flags)
+    try:
+        fd = os.open(file_name, file_flags, dir_fd=dir_fd)
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                raise ValueError(f"Local calendar path is not a regular file: {path}")
+            if st.st_size > max_bytes:
+                raise ValueError(f"Local calendar file exceeds safety limit of {max_bytes} bytes")
+            with os.fdopen(fd, "rb", closefd=False) as f:
+                raw = safe_read_bytes(f, max_bytes=max_bytes)
+            return raw.decode("utf-8", errors="ignore")
+        finally:
+            os.close(fd)
+    finally:
+        os.close(dir_fd)
+
+
 def safe_load_json(file_path, max_bytes=MAX_CONFIG_BYTES):
     """
     Read JSON from one descriptor, rejecting links, non-files, foreign owners,
     and files larger than the configured limit.
     """
-    dir_name = os.path.dirname(os.path.realpath(file_path))
-    file_name = os.path.basename(file_path)
+    dir_name, file_name = _split_unfollowed_path(file_path)
     dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
     file_flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
 
@@ -171,8 +265,7 @@ def write_secure_json(path, data, mode=0o600, max_bytes=MAX_CONFIG_BYTES):
     payload = json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8")
     if len(payload) > max_bytes:
         raise ValueError(f"JSON output exceeds safety limit of {max_bytes} bytes")
-    dir_name = os.path.dirname(os.path.realpath(path))
-    file_name = os.path.basename(path)
+    dir_name, file_name = _split_unfollowed_path(path)
     os.makedirs(dir_name, mode=0o700, exist_ok=True)
     dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
     dir_fd = os.open(dir_name, dir_flags)
@@ -308,7 +401,7 @@ SYNC_CACHE_DIR = os.path.join(STATE_DIR, "sync-cache")
 # secret-tool) when one runs. The JSON file then holds this marker instead.
 KEYRING_MARK = "@keyring"
 KEYRING_APP = "omarchy-corner-calendar"
-CALENDAR_SECRET_FIELDS = ("username", "password", "jmapToken", "url", "caldavUrl", "jmapUrl", "managementUrl")
+CALENDAR_SECRET_FIELDS = ("username", "password", "jmapToken", "url", "caldavUrl", "caldavOrigin", "jmapUrl", "managementUrl")
 # Windowed queries read this far past the window, so a cached answer still
 # covers the window as it moves forward during the next days.
 SYNC_REFRESH_MARGIN = timedelta(days=7)
@@ -426,10 +519,34 @@ def save_calendars(calendars):
             for key in ("access_token", "refresh_token", "client_secret", "token", "bearerToken"):
                 if entry.get(key):
                     raise ValueError("Unsupported credential field: " + key)
-            for key in ("url", "caldavUrl", "jmapUrl"):
-                parsed = urllib.parse.urlsplit(str(entry.get(key) or ""))
-                if parsed.username or parsed.password:
-                    raise ValueError("Credentials embedded in calendar URLs are not supported")
+            for key in ("url", "caldavUrl", "caldavOrigin", "jmapUrl", "managementUrl"):
+                raw_val = str(entry.get(key) or "").strip()
+                if raw_val and raw_val != KEYRING_MARK:
+                    if key == "url" and (raw_val.startswith("file://") or raw_val.startswith("/")):
+                        if len(raw_val) > 4096 or "\x00" in raw_val or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw_val):
+                            raise ValueError("Invalid local calendar path")
+                    elif key == "url":
+                        validate_calendar_url(raw_val, allow_webcal=True)
+                    else:
+                        validate_calendar_url(raw_val, allow_webcal=False)
+            raw_caldav_url = str(entry.get("caldavUrl") or "").strip()
+            raw_caldav_origin = str(entry.get("caldavOrigin") or "").strip()
+            if (raw_caldav_url and raw_caldav_url != KEYRING_MARK) or (raw_caldav_origin and raw_caldav_origin != KEYRING_MARK):
+                resolved_origin = None
+                if raw_caldav_origin:
+                    origin_val = raw_caldav_origin
+                    if origin_val == KEYRING_MARK:
+                        origin_val = str(reveal_secrets(entry, ("caldavOrigin",)).get("caldavOrigin") or "").strip()
+                        if not origin_val:
+                            raise RuntimeError("Credential store unavailable; could not verify CalDAV origin")
+                    _, resolved_origin = validate_caldav_url(origin_val)
+                if raw_caldav_url:
+                    url_val = raw_caldav_url
+                    if url_val == KEYRING_MARK:
+                        url_val = str(reveal_secrets(entry, ("caldavUrl",)).get("caldavUrl") or "").strip()
+                        if not url_val:
+                            raise RuntimeError("Credential store unavailable; could not verify CalDAV URL")
+                    validate_caldav_url(url_val, resolved_origin)
             stash_secrets(entry, CALENDAR_SECRET_FIELDS)
     write_secure_json(CONFIG_PATH, calendars, mode=0o600)
 
@@ -1675,10 +1792,9 @@ def fetch_calendar(cal_info, window_start, window_end):
 
     try:
         if url.startswith("file://") or url.startswith("/"):
-            path = url[7:] if url.startswith("file://") else url
-            with open(path, "r", encoding="utf-8", errors="ignore") as f:
-                content = safe_read_text(f, max_bytes=MAX_ICAL_BYTES)
+            content = read_local_ics_file(url, max_bytes=MAX_ICAL_BYTES)
         else:
+            validate_calendar_url(url, allow_webcal=False)
             # Extract credentials embedded in URL if not already provided
             parsed = urllib.parse.urlsplit(url)
             if parsed.username and not username:
@@ -2640,6 +2756,53 @@ def has_caldav_write(cal_info):
     )
 
 
+def is_icloud_origin(origin):
+    """True when origin is standard HTTPS:443 on icloud.com or *.icloud.com."""
+    return (
+        isinstance(origin, tuple)
+        and len(origin) == 3
+        and origin[0] == "https"
+        and origin[2] == 443
+        and (origin[1] == "icloud.com" or origin[1].endswith(".icloud.com"))
+    )
+
+
+def format_caldav_origin(origin):
+    """Serialize a validated canonical HTTPS origin tuple as an origin URL."""
+    scheme, host, port = origin
+    formatted_host = f"[{host}]" if ":" in host and not host.startswith("[") else host
+    return f"{scheme}://{formatted_host}" if port == 443 else f"{scheme}://{formatted_host}:{port}"
+
+
+def validate_caldav_url(url, trusted_origin=None):
+    """Validate a strict HTTPS CalDAV URL, optionally pinned to trusted_origin.
+
+    Preserves legitimate iCloud shard transitions (caldav.icloud.com ->
+    pNN-caldav.icloud.com over HTTPS:443) when trusted_origin is an iCloud
+    origin, while rejecting all other cross-origin transitions.
+    """
+    if not isinstance(url, str) or len(url) > 4096:
+        raise ValueError("CalDAV URL is invalid")
+    checked_url, new_origin = validate_jmap_https_url(url, label="CalDAV")
+    if trusted_origin is not None:
+        allowed_origin = caldav_follow_icloud(checked_url, trusted_origin)
+        checked_url, new_origin = validate_jmap_https_url(checked_url, allowed_origin, label="CalDAV")
+    return checked_url, new_origin
+
+
+def caldav_trusted_origin(cal_info):
+    """Return the validated trusted origin tuple pinned on cal_info, or None."""
+    if not isinstance(cal_info, dict):
+        return None
+    raw_origin = str(cal_info.get("caldavOrigin") or "").strip()
+    if not raw_origin:
+        return None
+    if raw_origin == KEYRING_MARK:
+        raise RuntimeError("CalDAV origin secret was not revealed")
+    _, origin = validate_caldav_url(raw_origin)
+    return origin
+
+
 def caldav_auth(cal_info, raw_url):
     """Validate one account + URL into (url, origin, authorization header)."""
     user = str(cal_info.get("username") or "").strip()
@@ -2657,7 +2820,8 @@ def caldav_auth(cal_info, raw_url):
     url = str(raw_url or "").strip()
     if "://" not in url:
         url = "https://" + url
-    url, origin = validate_jmap_https_url(url, label="CalDAV")
+    trusted_origin = caldav_trusted_origin(cal_info)
+    url, origin = validate_caldav_url(url, trusted_origin)
     if not url.endswith("/"):
         url += "/"
     token = base64.b64encode(f"{user}:{password}".encode("utf-8")).decode("ascii")
@@ -2672,6 +2836,8 @@ def caldav_credentials(cal_info):
             f"Calendar '{cal_info.get('name')}' is a read-only subscription feed. "
             'Set "caldavUrl" (run --caldav-discover to list yours) to push events to it.'
         )
+    if "://" not in raw_url:
+        raise ValueError("CalDAV URL must use HTTPS")
     return caldav_auth(cal_info, raw_url)
 
 
@@ -2905,7 +3071,12 @@ def caldav_find_href(url, origin, auth, uid):
     for href in tree.iter("{DAV:}href"):
         found = (href.text or "").strip()
         if found.lower().endswith(".ics"):
-            return urllib.parse.urljoin(url, found)
+            candidate = urllib.parse.urljoin(url, found)
+            try:
+                checked, _ = validate_caldav_url(candidate, origin)
+            except ValueError:
+                continue
+            return checked
     return None
 
 
@@ -2969,12 +3140,10 @@ def fetch_caldav_calendar(cal_info, window_start, window_end):
                 sync_cache_save(cache_path, {"tag": tag, "start": window_start.isoformat(),
                                              "end": query_end.isoformat(), "content": content})
         events = parse_ics(content, cal_info, window_start, window_end)
-    except Exception as e:
+    except Exception:
         if str(cal_info.get("url") or "").strip():
             return fetch_calendar(cal_info, window_start, window_end)
-        if isinstance(e, urllib.error.HTTPError):
-            e = caldav_error(e, cal_info)
-        return {"name": name, "color": color, "events": [], "status": f"error: {e}", "count": 0}
+        return {"name": name, "color": color, "events": [], "status": "error", "count": 0}
     return {
         "name": name,
         "color": color,
@@ -3064,20 +3233,17 @@ def caldav_prop_href(tree, tag, base):
 
 def caldav_follow_icloud(url, origin):
     """iCloud answers on caldav.icloud.com but keeps each account on a pNN-caldav.icloud.com
-    host, so discovery may move between iCloud hosts. Any other host change keeps the old
-    origin, and the next request refuses it before the password is sent."""
+    host, so discovery may move between iCloud HTTPS:443 hosts. Any other host or port change
+    keeps the old origin, and the next validation/request refuses it before credentials are sent."""
     new_origin = validate_jmap_https_url(url, label="CalDAV")[1]
-
-    def icloud(o):
-        return o[1] == "icloud.com" or o[1].endswith(".icloud.com")
-
-    return new_origin if icloud(origin) and icloud(new_origin) else origin
+    return new_origin if is_icloud_origin(origin) and is_icloud_origin(new_origin) else origin
 
 
 def caldav_discover(cal_info):
     """List an account's calendar collections, for pasting into "caldavUrl"."""
     base = str(cal_info.get("caldavUrl") or "").strip() or CALDAV_DEFAULT_HOST
     url, origin, auth = caldav_auth(cal_info, base)
+    account_origin = caldav_trusted_origin(cal_info) or origin
     try:
         principal = caldav_prop_href(
             caldav_propfind(url, origin, auth, "<d:current-user-principal/>"),
@@ -3085,14 +3251,14 @@ def caldav_discover(cal_info):
         )
         if not principal:
             raise ValueError("Server returned no user principal - check the username and password.")
-        origin = caldav_follow_icloud(principal, origin)
+        origin = caldav_follow_icloud(principal, account_origin)
         home = caldav_prop_href(
             caldav_propfind(principal, origin, auth, "<c:calendar-home-set/>"),
             "{%s}calendar-home-set" % CALDAV_NS, principal,
         )
         if not home:
             raise ValueError("Server returned no calendar home for this account.")
-        origin = caldav_follow_icloud(home, origin)
+        origin = caldav_follow_icloud(home, account_origin)
         tree = caldav_propfind(home, origin, auth, "<d:displayname/><d:resourcetype/>", depth="1")
     except urllib.error.HTTPError as exc:
         raise ValueError(caldav_error(exc, cal_info)) from exc
@@ -3104,10 +3270,16 @@ def caldav_discover(cal_info):
         href = response.find("{DAV:}href")
         if href is None or not (href.text or "").strip():
             continue
+        candidate_url = urllib.parse.urljoin(home, href.text.strip())
+        try:
+            checked_url, _ = validate_caldav_url(candidate_url, account_origin)
+        except ValueError:
+            # Never return or persist cross-origin, non-HTTPS, or malformed collection URLs.
+            continue
         name = response.find(".//{DAV:}displayname")
         collections.append({
             "name": (name.text or "").strip() if name is not None else "",
-            "caldavUrl": urllib.parse.urljoin(home, href.text.strip()),
+            "caldavUrl": checked_url,
         })
     return collections
 
@@ -3316,14 +3488,14 @@ def sync_all_events():
                             "status": res.get("status", "ok"),
                             "count": res.get("count", len(res.get("events", []))),
                         })
-                except Exception as exc:
+                except Exception:
                     cal_statuses.append({
                         "id": stable_calendar_id(configured_calendar),
                         "name": "Calendar",
                         "color": "#4A90E2",
                         "type": "ical",
                         "writable": False,
-                        "status": f"error: {str(exc)}",
+                        "status": "error",
                         "count": 0,
                     })
 
@@ -3559,8 +3731,8 @@ def serve(stdin=None, stdout=None):
             if handler is None:
                 raise ValueError(f"Unknown command {request.get('cmd')!r}")
             result = handler(request.get("payload"))
-        except Exception as e:
-            result = {"status": "error", "message": str(e)}
+        except Exception:
+            result = {"status": "error", "message": "Calendar operation failed"}
         # The shell reads each answer as one line: keep it small. An error can
         # quote a server's answer.
         if isinstance(result, dict) and isinstance(result.get("message"), str):
@@ -3572,14 +3744,33 @@ def serve(stdin=None, stdout=None):
         stdout.flush()
 
 
+MAX_STDOUT_REPLY_BYTES = 65_536
+GENERIC_ERROR_MESSAGE = "Calendar operation failed; check the account, connection and credential store."
+
+
+def _write_bounded_json_stdout(payload_obj, max_bytes=MAX_STDOUT_REPLY_BYTES):
+    encoded = (json.dumps(payload_obj, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+    if len(encoded) > max_bytes:
+        fallback = json.dumps(
+            {"status": "error", "message": "Calendar reply exceeded size limit."},
+            separators=(",", ":"),
+        ) + "\n"
+        sys.stdout.buffer.write(fallback.encode("utf-8"))
+        sys.stdout.buffer.flush()
+        return False
+    sys.stdout.buffer.write(encoded)
+    sys.stdout.buffer.flush()
+    return True
+
+
 def main():
     try:
         if len(sys.argv) > 1:
             arg = sys.argv[1]
             if arg in ("--purge-data", "--purge-auth", "--cleanup", "--uninstall"):
                 res = purge_plugin_data()
-                print(json.dumps(res, indent=2))
-                sys.exit(0 if res["status"] == "success" else 1)
+                ok = _write_bounded_json_stdout(res)
+                sys.exit(0 if ok and res["status"] == "success" else 1)
             if arg == "--serve":
                 raise ValueError("Persistent calendar backend is disabled")
 
@@ -3596,16 +3787,16 @@ def main():
                     raw_input = read_stdin_payload(MAX_CONFIG_BYTES)
                     if len(raw_input) > MAX_CONFIG_BYTES:
                         raise ValueError(f"Config payload exceeds maximum size of {MAX_CONFIG_BYTES} bytes")
-                    print(json.dumps(save_config_command(json.loads(raw_input))))
-                    sys.exit(0)
-                except Exception as e:
-                    print(json.dumps({"status": "error", "message": str(e)}))
+                    ok = _write_bounded_json_stdout(save_config_command(json.loads(raw_input)))
+                    sys.exit(0 if ok else 1)
+                except Exception:
+                    _write_bounded_json_stdout({"status": "error", "message": GENERIC_ERROR_MESSAGE})
                     sys.exit(1)
             elif arg == "--get-config":
                 ensure_config_exists()
                 content = safe_load_json(CONFIG_PATH, max_bytes=MAX_CONFIG_BYTES)
-                print(json.dumps(content, ensure_ascii=False, indent=2))
-                sys.exit(0)
+                ok = _write_bounded_json_stdout(content, max_bytes=MAX_CONFIG_BYTES)
+                sys.exit(0 if ok else 1)
             elif arg == "--auth-status":
                 raise ValueError("Google API authentication is unsupported; use an iCal subscription")
             elif arg in EVENT_COMMANDS:
@@ -3619,38 +3810,40 @@ def main():
                     if not isinstance(event_data, dict):
                         raise ValueError("Payload must be a JSON object")
                     res = EVENT_COMMANDS[arg](event_data)
-                    print(json.dumps(res, ensure_ascii=False))
-                    sys.exit(0 if res.get("status") == "success" else 1)
-                except Exception as e:
-                    print(json.dumps({"status": "error", "message": str(e)}))
+                    ok = _write_bounded_json_stdout(res)
+                    sys.exit(0 if ok and res.get("status") == "success" else 1)
+                except Exception:
+                    _write_bounded_json_stdout({"status": "error", "message": GENERIC_ERROR_MESSAGE})
                     sys.exit(1)
             elif arg == "--caldav-discover":
                 try:
                     target = sys.argv[2] if len(sys.argv) > 2 else ""
-                    print(json.dumps(caldav_discover(find_calendar_config(target)), ensure_ascii=False, indent=2))
-                    sys.exit(0)
-                except Exception as e:
-                    print(json.dumps({"status": "error", "message": str(e)}))
+                    ok = _write_bounded_json_stdout(caldav_discover(find_calendar_config(target)))
+                    sys.exit(0 if ok else 1)
+                except Exception:
+                    _write_bounded_json_stdout({"status": "error", "message": GENERIC_ERROR_MESSAGE})
                     sys.exit(1)
             elif arg == "--writable-calendars":
                 try:
                     writables = get_writable_calendars()
-                    print(json.dumps(writables, ensure_ascii=False, indent=2))
-                    sys.exit(0)
-                except Exception as e:
-                    print(json.dumps({"status": "error", "message": str(e)}))
+                    ok = _write_bounded_json_stdout(writables)
+                    sys.exit(0 if ok else 1)
+                except Exception:
+                    _write_bounded_json_stdout({"status": "error", "message": GENERIC_ERROR_MESSAGE})
                     sys.exit(1)
 
         result = sync_all_events()
-        print(json.dumps(result))
-    except Exception as e:
-        print(json.dumps({"status": "error", "message": str(e)}))
-        sys.exit(0)
+        ok = _write_bounded_json_stdout(result)
+        sys.exit(0 if ok else 1)
+    except Exception:
+        _write_bounded_json_stdout({"status": "error", "message": GENERIC_ERROR_MESSAGE})
+        sys.exit(1)
 
 
 if __name__ == "__main__":
-    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
-    with open(os.path.join(STATE_DIR, "operation.lock"), "a") as lock:
-        os.chmod(lock.name, 0o600)
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        main()
+    try:
+        with open_operation_lock(blocking=True):
+            main()
+    except Exception:
+        _write_bounded_json_stdout({"status": "error", "message": GENERIC_ERROR_MESSAGE})
+        sys.exit(1)

@@ -227,7 +227,12 @@ function monthGrid(year, month, weekStart, todayKey) {
 // (0, step]. Counted on the epoch clock: local wall time repeats an hour when
 // daylight saving ends, and a whole local minute starts on a whole epoch one.
 function msUntilNextTick(nowMs, step) {
-  return step - nowMs % step
+  var s = Number(step)
+  if (!isFinite(s) || s <= 0) s = 60000
+  var n = Number(nowMs)
+  if (!isFinite(n)) return s
+  var rem = ((n % s) + s) % s
+  return s - rem
 }
 
 // UTC for the same reason as the grid: the month is read back off the date, so

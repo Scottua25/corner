@@ -7,10 +7,12 @@ import Quickshell.Networking
 import qs.Ui
 import qs.Commons
 import qs.Commons as Commons
+import ".." as Corner
 import "Model.js" as Model
 
 Panel {
   id: root
+  property bool destroying: false
   moduleName: "omarchy.network"
   ipcTarget: ""
   readonly property real preferredContentHeight: keyCatcher.implicitHeight
@@ -75,6 +77,7 @@ Panel {
   readonly property var wifiDevice: findDevice(DeviceType.Wifi)
   readonly property var wifiNetworkObjects: wifiDevice && wifiDevice.networks ? wifiDevice.networks.values : []
   readonly property var connectedWifiNetwork: findConnectedWifiNetwork()
+  readonly property string connectedWifiSsid: Networking.wifiEnabled ? Model.sanitizeSsid(connectedWifiNetwork ? connectedWifiNetwork.name : "") : ""
   property var wifiNetworks: []
   property bool scanning: false
   property bool wifiStationAvailable: false
@@ -116,7 +119,10 @@ Panel {
   // True while any wifi action is mid-flight. Rows
   // disable themselves on this so clicks on the other rows don't silently
   // no-op against runNetworkAction's serialized guard.
-  readonly property bool busy: actionKind !== ""
+  readonly property bool busy: actionKind !== "" || enterpriseConnect.running || !enterpriseConnect.settled
+  property int enterpriseTimeoutMs: 25000
+  property int actionProcTimeoutMs: 20000
+  property int processKillDelayMs: 2500
 
   // Index into `wifiNetworks` for keyboard navigation. -1 = no selection.
   property int selectedIndex: -1
@@ -211,7 +217,7 @@ Panel {
   function toggleNetwork() {
     if (!networkManagerAvailable) return
     Networking.wifiEnabled = !Networking.wifiEnabled
-    Qt.callLater(function() { root.refresh(true) })
+    Qt.callLater(function() { if (root && !root.destroying) root.refresh(true) })
   }
 
 
@@ -305,7 +311,19 @@ Panel {
   }
 
   Component.onDestruction: {
+    destroying = true
     if (scannerDevice) scannerDevice.scannerEnabled = false
+    cancelEnterpriseConnect()
+    cancelActionProc()
+    enterpriseDeadline.stop()
+    enterpriseKillTimer.stop()
+    actionProcDeadline.stop()
+    actionProcKillTimer.stop()
+    detailsProc.cancel()
+    trafficProc.cancel()
+    activeApSignalProc.cancel()
+    dnsProc.cancel()
+    bandProc.cancel()
   }
 
   // KeyboardPanel primes layer-shell focus whenever the panel opens. That's
@@ -326,11 +344,11 @@ Panel {
       // almost immediately, undoing the deferral #6605 restored.
       scanRestart.stop()
       scanDone.stop()
-      detailsProc.running = false
-      trafficProc.running = false
-      activeApSignalProc.running = false
-      dnsProc.running = false
-      bandProc.running = false
+      detailsProc.cancel()
+      trafficProc.cancel()
+      activeApSignalProc.cancel()
+      dnsProc.cancel()
+      bandProc.cancel()
       // Reset throughput tracking so the next open doesn't compute a fake
       // rate from a sample taken minutes ago.
       prevSampleTime = 0
@@ -351,9 +369,12 @@ Panel {
   // The KeyboardPanel's focusTarget covers initial popup-open; this handles
   // the inline-editor case where focus was handed off to a child.
   onPasswordSsidChanged: {
-    if (passwordSsid === "" && opened) {
+    if (passwordSsid === "") {
       passwordText = ""
-      Qt.callLater(function() { if (panel.loadedContent) panel.loadedContent.forceActiveFocus() })
+      identityText = ""
+      if (opened) {
+        Qt.callLater(function() { if (root && !root.destroying && panel && panel.loadedContent) panel.loadedContent.forceActiveFocus() })
+      }
     }
   }
 
@@ -471,18 +492,23 @@ Panel {
   }
 
   function pollActiveApSignal() {
-    if (activeApSignalProc.running) return
+    var devName = wifiDevice && wifiDevice.name ? String(wifiDevice.name) : ""
+    if (activeApSignalProc.busy || !Model.isValidInterfaceName(devName)) return
     activeApSignalRequest = activeApSignalGeneration
-    activeApSignalProc.running = true
+    activeApSignalProc.startCommand([
+      "nmcli", "-t", "-f", "IN-USE,SIGNAL", "device", "wifi", "list",
+      "ifname", devName, "--rescan", "no"
+    ])
   }
 
-  function finishActiveApSignal(raw) {
+  function finishActiveApSignal(ok, raw) {
     if (activeApSignalRequest !== activeApSignalGeneration) {
       // The link changed mid-read and the restarted poll skipped while this
       // one was running; read again now instead of a full interval later.
       if (needsActiveApSignal) activeApSignalPoll.restart()
       return
     }
+    if (!ok || !opened) return
     activeApSignal = Model.parseActiveApSignal(raw)
   }
 
@@ -510,8 +536,8 @@ Panel {
     ? kind + ":" + wifiDevice.name
     : (kind === "ethernet" && wiredDevice ? kind + ":" + wiredDevice.name : "")
 
-  onConnectionKeyChanged: if (opened) Qt.callLater(refresh)
-  onConnectivityChecksEnabledChanged: if (opened) Qt.callLater(checkConnectivity)
+  onConnectionKeyChanged: if (opened) Qt.callLater(function() { if (root && !root.destroying) root.refresh() })
+  onConnectivityChecksEnabledChanged: if (opened) Qt.callLater(function() { if (root && !root.destroying) root.checkConnectivity() })
   onHasCaptivePortalChanged: {
     if (hasCaptivePortal && opened && passwordSsid === "") {
       focusSection = "portal"
@@ -559,26 +585,20 @@ Panel {
     controller.hide()
     cancelPasswordPrompt()
     var payload = {}
-    if (!forceDetect && info.type === "wifi" && info.iface) {
+    if (!forceDetect && info.type === "wifi" && Model.isValidInterfaceName(String(info.iface || ""))) {
       payload.iface = info.iface
       if (info.ssid) payload.ssid = info.ssid
     }
-    bar.shell.summon("omarchy.wifiqr", JSON.stringify(payload))
+    if (bar && bar.shell) bar.shell.summon("omarchy.wifiqr", JSON.stringify(payload))
   }
 
   function refresh(scanWifi) {
     if (!opened) return
     checkConnectivity()
     if (scanWifi === undefined) scanWifi = false
-    if (!detailsProc.running) detailsProc.running = true
-    if (!dnsProc.running) {
-      dnsProc.command = ["bash", "-c", root.dnsCommand("")]
-      dnsProc.running = true
-    }
-    if (!bandProc.running) {
-      bandProc.command = ["omarchy-network-band"]
-      bandProc.running = true
-    }
+    if (!detailsProc.busy) detailsProc.startCommand(["omarchy-network-status", "--verbose"])
+    if (!dnsProc.busy) dnsProc.startCommand(["omarchy-dns"])
+    if (!bandProc.busy) bandProc.startCommand(["omarchy-network-band"])
     // A closed panel has no nearby-network list to fill, and bare refresh()
     // reaches here from action completion, timeouts and construction.
     if (opened && wifiDevice) {
@@ -738,11 +758,10 @@ Panel {
   // reconnect is the thing you want to watch, and the details rows above
   // report it as it happens.
   function setBand(band) {
-    if (!band || actionProc.running) return
+    if (!band || actionProc.running || !actionProc.settled) return
 
     root.pendingBand = band
-    actionProc.command = ["omarchy-network-band", band]
-    actionProc.running = true
+    startActionProc(["omarchy-network-band", band])
   }
 
   // The speed test is its own panel plugin (omarchy.speedtest) so a
@@ -755,7 +774,7 @@ Panel {
     var connection = ""
     if (info.type === "wifi") connection = info.ssid || "Wi-Fi"
     else if (info.type === "ethernet") connection = Commons.I18n.t("network.ethernet")
-    bar.shell.summon("omarchy.speedtest", connection ? JSON.stringify({ connection: connection }) : "{}")
+    if (bar && bar.shell) bar.shell.summon("omarchy.speedtest", connection ? JSON.stringify({ connection: connection }) : "{}")
   }
 
   function dnsCommand(provider) {
@@ -765,7 +784,7 @@ Panel {
   }
 
   function setDns(provider) {
-    if (!root.bar || !provider || actionProc.running) return
+    if (!root.bar || !provider || actionProc.running || !actionProc.settled) return
 
     if (provider === "Custom") {
       var launcher = "omarchy-launch-floating-terminal-with-presentation"
@@ -777,8 +796,7 @@ Panel {
     // The panel stays open, so the choice can be seen taking hold and another
     // tried without reopening it.
     root.pendingDnsProvider = provider
-    actionProc.command = ["bash", "-c", root.dnsCommand(provider)]
-    actionProc.running = true
+    startActionProc(["omarchy-dns", provider])
   }
 
   function requiresCredentials(security) {
@@ -809,7 +827,7 @@ Panel {
   }
 
   function runNetworkAction(kind, network, callback) {
-    if (actionKind !== "" || !network) return
+    if (actionKind !== "" || enterpriseConnect.running || !enterpriseConnect.settled || !network) return
     var ssid = network.name || ""
     actionSsid = ssid
     actionKind = kind
@@ -862,26 +880,159 @@ Panel {
   }
 
   function connectWithPassphrase(ssid, passphrase) {
+    passwordText = ""
     runNetworkAction("connect", networkForSsid(ssid), function(network) { network.connectWithPsk(passphrase) })
   }
 
+  function isNormalExit(code, status) {
+    return code === 0 && (status === undefined || status === null || status === 0)
+  }
+
+  function failEnterpriseAction(ssid, reasonText) {
+    if (actionKind !== "connect" || actionSsid !== ssid) return
+    actionTimeout.stop()
+    failureSsid = ssid
+    failureReason = reasonText
+    actionSsid = ""
+    actionKind = ""
+    refresh()
+  }
+
+  function terminateEnterpriseConnect() {
+    if (!enterpriseConnect.running) {
+      enterpriseKillTimer.stop()
+      return
+    }
+    if (!enterpriseConnect.termSent) {
+      enterpriseConnect.termSent = true
+      enterpriseConnect.signal(15)
+      if (processKillDelayMs > 0) enterpriseKillTimer.restart()
+    }
+  }
+
+  function cancelEnterpriseConnect() {
+    enterpriseConnect.secret = ""
+    enterpriseConnect.runId += 1
+    enterpriseConnect.activeRunId = 0
+    enterpriseConnect.hasStarted = false
+    enterpriseConnect.settled = true
+    enterpriseConnect.targetSsid = ""
+    enterpriseDeadline.stop()
+    if (enterpriseConnect.running) terminateEnterpriseConnect()
+    else enterpriseKillTimer.stop()
+  }
+
   function connectEnterprise(ssid, identity, passphrase) {
+    var check = Model.validateEnterpriseCredentials(ssid, identity, passphrase)
+    if (!check.ok) {
+      passwordText = ""
+      failureSsid = String(ssid || "")
+      failureReason = networkFailureReason(connectionFailReasons.WifiClientFailed, true)
+      return
+    }
+    if (enterpriseConnect.running || !enterpriseConnect.settled) return
+    passwordText = ""
     runNetworkAction("connect", networkForSsid(ssid), function(network) {
+      enterpriseConnect.runId += 1
+      enterpriseConnect.activeRunId = enterpriseConnect.runId
+      enterpriseConnect.hasStarted = false
+      enterpriseConnect.settled = false
+      enterpriseConnect.termSent = false
+      enterpriseConnect.killSent = false
+      enterpriseConnect.targetSsid = network.name || ""
       enterpriseConnect.secret = passphrase
+      enterpriseKillTimer.stop()
+      enterpriseDeadline.restart()
       enterpriseConnect.command = ["bash", "-c", Model.enterpriseConnectScript, "nmcli-eap", ssid, identity]
       enterpriseConnect.running = true
     })
+  }
+
+  Timer {
+    id: enterpriseDeadline
+    interval: Math.max(100, root.enterpriseTimeoutMs)
+    repeat: false
+    onTriggered: {
+      if (enterpriseConnect.settled || enterpriseConnect.activeRunId === 0) return
+      var timedOutSsid = enterpriseConnect.targetSsid
+      enterpriseConnect.secret = ""
+      enterpriseConnect.settled = true
+      enterpriseConnect.activeRunId = 0
+      enterpriseConnect.targetSsid = ""
+      root.terminateEnterpriseConnect()
+      root.failEnterpriseAction(timedOutSsid, Commons.I18n.t("network.timedOutConnecting"))
+    }
+  }
+
+  Timer {
+    id: enterpriseKillTimer
+    interval: Math.max(100, root.processKillDelayMs)
+    repeat: false
+    onTriggered: {
+      if (enterpriseConnect.running && enterpriseConnect.activeRunId !== enterpriseConnect.runId && !enterpriseConnect.killSent) {
+        enterpriseConnect.killSent = true
+        enterpriseConnect.signal(9)
+      }
+    }
   }
 
   // Creates and activates the 802.1X profile (see Model.enterpriseConnectScript).
   // The password goes over stdin, never argv.
   Process {
     id: enterpriseConnect
+    running: false
     property string secret: ""
+    property int runId: 0
+    property int activeRunId: 0
+    property bool hasStarted: false
+    property bool settled: true
+    property bool termSent: false
+    property bool killSent: false
+    property string targetSsid: ""
     stdinEnabled: true
     onStarted: {
-      write(secret + "\n")
+      var s = secret
       secret = ""
+      if (!settled && activeRunId !== 0) {
+        hasStarted = true
+        if (s !== "") write(s + "\n")
+      }
+    }
+    onExited: function(exitCode, exitStatus) {
+      secret = ""
+      enterpriseDeadline.stop()
+      var expectedId = activeRunId
+      if (settled || expectedId === 0 || !hasStarted) return
+      var ssid = targetSsid
+      settled = true
+      activeRunId = 0
+      targetSsid = ""
+      if (root.isNormalExit(exitCode, exitStatus)) {
+        if (root.actionKind === "connect" && root.actionSsid === ssid) root.clearNetworkAction()
+      } else {
+        root.failEnterpriseAction(ssid, root.networkFailureReason(root.connectionFailReasons.WifiClientFailed, true))
+      }
+    }
+    onRunningChanged: {
+      if (!running) {
+        secret = ""
+        enterpriseDeadline.stop()
+        enterpriseKillTimer.stop()
+        termSent = false
+        killSent = false
+        if (!settled && activeRunId !== 0 && !hasStarted) {
+          var failedId = activeRunId
+          var failedSsid = targetSsid
+          Qt.callLater(function() {
+            if (!root || root.destroying || !enterpriseConnect || enterpriseConnect.settled || enterpriseConnect.activeRunId !== failedId || enterpriseConnect.running || enterpriseConnect.hasStarted) return
+            enterpriseConnect.secret = ""
+            enterpriseConnect.settled = true
+            enterpriseConnect.activeRunId = 0
+            enterpriseConnect.targetSsid = ""
+            root.failEnterpriseAction(failedSsid, root.networkFailureReason(root.connectionFailReasons.WifiClientFailed, true))
+          })
+        }
+      }
     }
   }
 
@@ -905,40 +1056,41 @@ Panel {
 
 
   // Pulls everything we want about the active route's interface in one shot.
-  Process {
+  Corner.BoundedProcess {
     id: detailsProc
-    command: ["omarchy-network-status", "--verbose"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: root.updateDetails(text)
+    maxBytes: 16384
+    timeoutMs: 12000
+    killDelayMs: root.processKillDelayMs
+    onCompleted: function(ok, output) {
+      if (ok && root.opened) root.updateDetails(output)
     }
   }
 
   // Read byte counters without running the verbose helper's reachability probes.
-  Process {
+  Corner.BoundedProcess {
     id: trafficProc
-    command: ["sh", "-c", "case \"$1\" in *[!a-zA-Z0-9_.-]*|'') exit 1;; esac; for key in rx_bytes tx_bytes; do read -r value < /sys/class/net/\"$1\"/statistics/$key || exit 1; printf '%s\\t%s\\n' \"$key\" \"$value\"; done", "corner-network-traffic", String(root.info.iface || "")]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        if (!root.opened) return
-        var sample = Model.parseKeyValue(text)
-        if (sample.rx_bytes === undefined || sample.tx_bytes === undefined) return
-        var next = Object.assign({}, root.info, sample)
-        root.info = next
-        root.updateThroughput(next)
-      }
+    maxBytes: 4096
+    timeoutMs: 4000
+    killDelayMs: root.processKillDelayMs
+    onCompleted: function(ok, output) {
+      if (!ok || !root.opened) return
+      var sample = Model.parseKeyValue(output)
+      if (sample.rx_bytes === undefined || sample.tx_bytes === undefined) return
+      var next = Object.assign({}, root.info, sample)
+      root.info = next
+      root.updateThroughput(next)
     }
   }
 
   // Reads the in-use access point's strength without triggering a scan, for
   // the connected network that has none of its own (see signalStrength).
-  Process {
+  Corner.BoundedProcess {
     id: activeApSignalProc
-    command: ["nmcli", "-t", "-f", "IN-USE,SIGNAL", "device", "wifi", "list", "ifname", root.wifiDevice ? root.wifiDevice.name : "", "--rescan", "no"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: root.finishActiveApSignal(text)
+    maxBytes: 16384
+    timeoutMs: 5000
+    killDelayMs: root.processKillDelayMs
+    onCompleted: function(ok, output) {
+      root.finishActiveApSignal(ok, output)
     }
   }
 
@@ -970,19 +1122,23 @@ Panel {
     onTriggered: root.syncWifiNetworks()
   }
 
-  Process {
+  Corner.BoundedProcess {
     id: dnsProc
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: root.updateDns(text)
+    maxBytes: 4096
+    timeoutMs: 8000
+    killDelayMs: root.processKillDelayMs
+    onCompleted: function(ok, output) {
+      if (ok && root.opened) root.updateDns(output)
     }
   }
 
-  Process {
+  Corner.BoundedProcess {
     id: bandProc
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: root.updateBand(text)
+    maxBytes: 4096
+    timeoutMs: 10000
+    killDelayMs: root.processKillDelayMs
+    onCompleted: function(ok, output) {
+      if (ok && root.opened) root.updateBand(output)
     }
   }
 
@@ -994,31 +1150,153 @@ Panel {
     repeat: true
     running: root.opened
     onTriggered: {
-      if (bandProc.running) return
-      bandProc.command = ["omarchy-network-band"]
-      bandProc.running = true
+      if (bandProc.busy) return
+      bandProc.startCommand(["omarchy-network-band"])
     }
   }
 
-  // Action runner for DNS provider changes. Wi-Fi actions use the
-  // Quickshell.Networking NetworkManager backend directly.
+  readonly property string _actionGroupWrapper:
+    "cancelled=0; in_wait=0; cpid=\"\"\n" +
+    "terminate_all() {\n" +
+    "  trap '' TERM INT\n" +
+    "  if [ -n \"$cpid\" ]; then\n" +
+    "    kill -TERM -- \"-$cpid\" \"$cpid\" 2>/dev/null\n" +
+    "    for _ in 1 2 3 4 5; do\n" +
+    "      kill -0 -- \"-$cpid\" 2>/dev/null || kill -0 \"$cpid\" 2>/dev/null || break\n" +
+    "      sleep 0.1\n" +
+    "    done\n" +
+    "    kill -KILL -- \"-$cpid\" \"$cpid\" 2>/dev/null\n" +
+    "  fi\n" +
+    "  wait 2>/dev/null\n" +
+    "  exit 143\n" +
+    "}\n" +
+    "on_signal() { cancelled=1; if [ \"$in_wait\" -eq 1 ]; then terminate_all; fi; }\n" +
+    "trap on_signal TERM INT\n" +
+    "[ \"$cancelled\" -eq 0 ] || exit 143\n" +
+    "setsid \"$@\" </dev/null >/dev/null 2>&1 &\n" +
+    "cpid=$!\n" +
+    "[ \"$cancelled\" -eq 0 ] || terminate_all\n" +
+    "in_wait=1\n" +
+    "[ \"$cancelled\" -eq 0 ] || terminate_all\n" +
+    "wait \"$cpid\"\n" +
+    "rc=$?\n" +
+    "in_wait=0\n" +
+    "[ \"$cancelled\" -eq 0 ] || terminate_all\n" +
+    "if kill -0 -- \"-$cpid\" 2>/dev/null; then\n" +
+    "  kill -TERM -- \"-$cpid\" 2>/dev/null; sleep 0.1; kill -KILL -- \"-$cpid\" 2>/dev/null\n" +
+    "fi\n" +
+    "exit \"$rc\""
+
+  function startActionProc(argv) {
+    actionProc.runId += 1
+    actionProc.activeRunId = actionProc.runId
+    actionProc.hasStarted = false
+    actionProc.settled = false
+    actionProc.termSent = false
+    actionProc.killSent = false
+    actionProcKillTimer.stop()
+    actionProcDeadline.restart()
+    actionProc.command = ["bash", "-c", _actionGroupWrapper, "corner-net-action"].concat(argv)
+    actionProc.running = true
+  }
+
+  function terminateActionProc() {
+    if (!actionProc.running) {
+      actionProcKillTimer.stop()
+      return
+    }
+    if (!actionProc.termSent) {
+      actionProc.termSent = true
+      actionProc.signal(15)
+      if (processKillDelayMs > 0) actionProcKillTimer.restart()
+    }
+  }
+
+  function cancelActionProc() {
+    actionProc.runId += 1
+    actionProc.activeRunId = 0
+    actionProc.hasStarted = false
+    actionProc.settled = true
+    actionProcDeadline.stop()
+    if (actionProc.running) terminateActionProc()
+    else actionProcKillTimer.stop()
+  }
+
+  function settleActionProc(ok) {
+    if (root.pendingDnsProvider !== "") {
+      if (ok) root.dnsProvider = root.pendingDnsProvider
+      root.pendingDnsProvider = ""
+    }
+    if (root.pendingBand !== "") {
+      // A refused or reverted pin leaves bandSelected alone, so the pills
+      // keep showing what is actually in force rather than what was asked.
+      if (ok) root.bandSelected = root.pendingBand
+      root.pendingBand = ""
+      // The panel stayed open through the reconnect, so pull fresh state now
+      // instead of leaving stale readings until the next poll tick.
+      root.refresh()
+    }
+  }
+
+  Timer {
+    id: actionProcDeadline
+    interval: Math.max(100, root.actionProcTimeoutMs)
+    repeat: false
+    onTriggered: {
+      if (actionProc.settled || actionProc.activeRunId === 0) return
+      actionProc.settled = true
+      actionProc.activeRunId = 0
+      root.terminateActionProc()
+      root.settleActionProc(false)
+    }
+  }
+
+  Timer {
+    id: actionProcKillTimer
+    interval: Math.max(100, root.processKillDelayMs)
+    repeat: false
+    onTriggered: {
+      if (actionProc.running && actionProc.activeRunId !== actionProc.runId && !actionProc.killSent) {
+        actionProc.killSent = true
+        actionProc.signal(9)
+      }
+    }
+  }
+
+  // Action runner for DNS and band changes (no unused output collectors).
   Process {
     id: actionProc
-    stdout: StdioCollector { id: actionStdout; waitForEnd: true }
-    stderr: StdioCollector { id: actionStderr; waitForEnd: true }
-    onExited: function(exitCode) {
-      if (root.pendingDnsProvider !== "") {
-        if (exitCode === 0) root.dnsProvider = root.pendingDnsProvider
-        root.pendingDnsProvider = ""
-      }
-      if (root.pendingBand !== "") {
-        // A refused or reverted pin leaves bandSelected alone, so the pills
-        // keep showing what is actually in force rather than what was asked.
-        if (exitCode === 0) root.bandSelected = root.pendingBand
-        root.pendingBand = ""
-        // The panel stayed open through the reconnect, so pull fresh state now
-        // instead of leaving stale readings until the next poll tick.
-        root.refresh()
+    running: false
+    property int runId: 0
+    property int activeRunId: 0
+    property bool hasStarted: false
+    property bool settled: true
+    property bool termSent: false
+    property bool killSent: false
+    onStarted: if (!settled && activeRunId !== 0) hasStarted = true
+    onExited: function(exitCode, exitStatus) {
+      actionProcDeadline.stop()
+      var expectedId = activeRunId
+      if (settled || expectedId === 0 || !hasStarted) return
+      settled = true
+      activeRunId = 0
+      root.settleActionProc(root.isNormalExit(exitCode, exitStatus))
+    }
+    onRunningChanged: {
+      if (!running) {
+        actionProcDeadline.stop()
+        actionProcKillTimer.stop()
+        termSent = false
+        killSent = false
+        if (!settled && activeRunId !== 0 && !hasStarted) {
+          var failedId = activeRunId
+          Qt.callLater(function() {
+            if (!root || root.destroying || !actionProc || actionProc.settled || actionProc.activeRunId !== failedId || actionProc.running || actionProc.hasStarted) return
+            actionProc.settled = true
+            actionProc.activeRunId = 0
+            root.settleActionProc(false)
+          })
+        }
       }
     }
   }
@@ -1029,7 +1307,15 @@ Panel {
     interval: 3000
     repeat: true
     running: root.opened
-    onTriggered: if (root.info.iface && !trafficProc.running) trafficProc.running = true
+    onTriggered: {
+      var iface = String(root.info.iface || "")
+      if (!Model.isValidInterfaceName(iface) || trafficProc.busy) return
+      trafficProc.startCommand([
+        "sh", "-c",
+        "exec 2>/dev/null; case \"$1\" in ''|.|..|*[!a-zA-Z0-9_.-]*) exit 1;; esac; for key in rx_bytes tx_bytes; do read -r value < /sys/class/net/\"$1\"/statistics/$key || exit 1; printf '%s\\t%s\\n' \"$key\" \"$value\"; done",
+        "corner-network-traffic", iface
+      ])
+    }
   }
 
   // Keep latency information useful without coupling it to traffic sampling.
@@ -1037,7 +1323,7 @@ Panel {
     interval: 30000
     repeat: true
     running: root.opened
-    onTriggered: if (!detailsProc.running) detailsProc.running = true
+    onTriggered: if (!detailsProc.busy) detailsProc.startCommand(["omarchy-network-status", "--verbose"])
   }
 
   Timer {
@@ -1091,6 +1377,7 @@ Panel {
       root.failureReason = reason
       root.actionSsid = ""
       root.actionKind = ""
+      if (enterpriseConnect.running || !enterpriseConnect.settled) root.cancelEnterpriseConnect()
       root.refresh()
     }
   }

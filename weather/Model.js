@@ -25,6 +25,7 @@ var COLLECTION_LIMITS = {
 
 var MIN_CURL_VERSION = { major: 8, minor: 4, patch: 0 }
 var CURL_VERSION_MAX_BYTES = 4096
+var WEATHER_CACHE_MAX_BYTES = 524288
 var CURL_NORMAL_EXIT = 0
 var HTTP_STATUS_TRAILER_BYTES = 4 // "\n" + 3-digit status from --write-out
 var OPEN_METEO_USER_AGENT = "corner (+https://github.com/Scottua25/corner)"
@@ -181,56 +182,59 @@ function isValidWttrValueList(list) {
   return true
 }
 
+function validateWttrReport(parsed) {
+  if (!isPlainObject(parsed)) return null
+  if (!Array.isArray(parsed.current_condition) || parsed.current_condition.length === 0) return null
+  if (parsed.current_condition.length > COLLECTION_LIMITS.wttrMetadataEntries) return null
+
+  var cc = parsed.current_condition[0]
+  if (!isPlainObject(cc)) return null
+  if (parseFiniteNumber(cc.temp_C) === null && parseFiniteNumber(cc.temp_F) === null) return null
+  if (!isOptionalFiniteNumber(cc.temp_C) || !isOptionalFiniteNumber(cc.temp_F)) return null
+  if (!isOptionalFiniteNumber(cc.FeelsLikeC) || !isOptionalFiniteNumber(cc.FeelsLikeF)) return null
+  if (!isOptionalFiniteNumber(cc.windspeedKmph) || !isOptionalFiniteNumber(cc.windspeedMiles)) return null
+  if (!isOptionalFiniteNumber(cc.humidity) || !isOptionalFiniteNumber(cc.weatherCode)) return null
+  if (!isValidWttrValueList(cc.weatherDesc)) return null
+
+  if (parsed.nearest_area !== undefined && parsed.nearest_area !== null) {
+    if (!Array.isArray(parsed.nearest_area) || parsed.nearest_area.length > COLLECTION_LIMITS.wttrMetadataEntries) return null
+    if (parsed.nearest_area.length > 0) {
+      var area = parsed.nearest_area[0]
+      if (!isPlainObject(area)) return null
+      if (!isValidWttrValueList(area.areaName) || !isValidWttrValueList(area.country)) return null
+      var hasLat = area.latitude !== undefined && area.latitude !== null && String(area.latitude).replace(/^\s+|\s+$/g, "") !== ""
+      var hasLon = area.longitude !== undefined && area.longitude !== null && String(area.longitude).replace(/^\s+|\s+$/g, "") !== ""
+      if (hasLat || hasLon) {
+        if (parseCoordinate(area.latitude, -90, 90) === null || parseCoordinate(area.longitude, -180, 180) === null) return null
+      }
+    }
+  }
+
+  if (parsed.weather !== undefined && parsed.weather !== null) {
+    if (!Array.isArray(parsed.weather) || parsed.weather.length > COLLECTION_LIMITS.forecastDays) return null
+    for (var d = 0; d < parsed.weather.length; ++d) {
+      var day = parsed.weather[d]
+      if (!isPlainObject(day)) return null
+      if (!isIsoDateString(day.date)) return null
+      if (!isOptionalFiniteNumber(day.maxtempC) || !isOptionalFiniteNumber(day.mintempC)) return null
+      if (!isOptionalFiniteNumber(day.maxtempF) || !isOptionalFiniteNumber(day.mintempF)) return null
+      if (day.hourly !== undefined && day.hourly !== null) {
+        if (!Array.isArray(day.hourly) || day.hourly.length > COLLECTION_LIMITS.wttrHourlyEntries) return null
+        for (var h = 0; h < day.hourly.length; ++h) {
+          var entry = day.hourly[h]
+          if (!isPlainObject(entry)) return null
+          if (!isOptionalFiniteNumber(entry.time) || !isOptionalFiniteNumber(entry.weatherCode)) return null
+        }
+      }
+    }
+  }
+
+  return parsed
+}
+
 function parseWttrReport(raw) {
   try {
-    var parsed = JSON.parse(String(raw || ""))
-    if (!isPlainObject(parsed)) return null
-    if (!Array.isArray(parsed.current_condition) || parsed.current_condition.length === 0) return null
-    if (parsed.current_condition.length > COLLECTION_LIMITS.wttrMetadataEntries) return null
-
-    var cc = parsed.current_condition[0]
-    if (!isPlainObject(cc)) return null
-    if (parseFiniteNumber(cc.temp_C) === null && parseFiniteNumber(cc.temp_F) === null) return null
-    if (!isOptionalFiniteNumber(cc.temp_C) || !isOptionalFiniteNumber(cc.temp_F)) return null
-    if (!isOptionalFiniteNumber(cc.FeelsLikeC) || !isOptionalFiniteNumber(cc.FeelsLikeF)) return null
-    if (!isOptionalFiniteNumber(cc.windspeedKmph) || !isOptionalFiniteNumber(cc.windspeedMiles)) return null
-    if (!isOptionalFiniteNumber(cc.humidity) || !isOptionalFiniteNumber(cc.weatherCode)) return null
-    if (!isValidWttrValueList(cc.weatherDesc)) return null
-
-    if (parsed.nearest_area !== undefined && parsed.nearest_area !== null) {
-      if (!Array.isArray(parsed.nearest_area) || parsed.nearest_area.length > COLLECTION_LIMITS.wttrMetadataEntries) return null
-      if (parsed.nearest_area.length > 0) {
-        var area = parsed.nearest_area[0]
-        if (!isPlainObject(area)) return null
-        if (!isValidWttrValueList(area.areaName) || !isValidWttrValueList(area.country)) return null
-        var hasLat = area.latitude !== undefined && area.latitude !== null && String(area.latitude).replace(/^\s+|\s+$/g, "") !== ""
-        var hasLon = area.longitude !== undefined && area.longitude !== null && String(area.longitude).replace(/^\s+|\s+$/g, "") !== ""
-        if (hasLat || hasLon) {
-          if (parseCoordinate(area.latitude, -90, 90) === null || parseCoordinate(area.longitude, -180, 180) === null) return null
-        }
-      }
-    }
-
-    if (parsed.weather !== undefined && parsed.weather !== null) {
-      if (!Array.isArray(parsed.weather) || parsed.weather.length > COLLECTION_LIMITS.forecastDays) return null
-      for (var d = 0; d < parsed.weather.length; ++d) {
-        var day = parsed.weather[d]
-        if (!isPlainObject(day)) return null
-        if (!isIsoDateString(day.date)) return null
-        if (!isOptionalFiniteNumber(day.maxtempC) || !isOptionalFiniteNumber(day.mintempC)) return null
-        if (!isOptionalFiniteNumber(day.maxtempF) || !isOptionalFiniteNumber(day.mintempF)) return null
-        if (day.hourly !== undefined && day.hourly !== null) {
-          if (!Array.isArray(day.hourly) || day.hourly.length > COLLECTION_LIMITS.wttrHourlyEntries) return null
-          for (var h = 0; h < day.hourly.length; ++h) {
-            var entry = day.hourly[h]
-            if (!isPlainObject(entry)) return null
-            if (!isOptionalFiniteNumber(entry.time) || !isOptionalFiniteNumber(entry.weatherCode)) return null
-          }
-        }
-      }
-    }
-
-    return parsed
+    return validateWttrReport(JSON.parse(String(raw || "")))
   } catch (e) {
     return null
   }
@@ -254,44 +258,77 @@ function hasUsableNumber(series) {
   return false
 }
 
+function validateOpenMeteoForecast(parsed) {
+  if (!isPlainObject(parsed) || parsed.error === true) return null
+
+  var hasCurrent = false
+  if (parsed.current !== undefined && parsed.current !== null) {
+    if (!isPlainObject(parsed.current)) return null
+    var c = parsed.current
+    if (!isOptionalFiniteNumber(c.temperature_2m)) return null
+    if (!isOptionalFiniteNumber(c.apparent_temperature)) return null
+    if (!isOptionalFiniteNumber(c.relative_humidity_2m)) return null
+    if (!isOptionalFiniteNumber(c.wind_speed_10m)) return null
+    if (!isOptionalFiniteNumber(c.weather_code)) return null
+    if (!isOptionalFiniteNumber(c.is_day)) return null
+    hasCurrent = parseFiniteNumber(c.temperature_2m) !== null
+  }
+
+  var hasDaily = false
+  if (parsed.daily !== undefined && parsed.daily !== null) {
+    if (!isPlainObject(parsed.daily)) return null
+    var daily = parsed.daily
+    if (!Array.isArray(daily.time) || daily.time.length > COLLECTION_LIMITS.forecastDays) return null
+    for (var i = 0; i < daily.time.length; ++i) {
+      if (!isIsoDateString(daily.time[i])) return null
+    }
+    if (!isValidOptionalNumberSeries(daily.temperature_2m_max, daily.time.length)) return null
+    if (!isValidOptionalNumberSeries(daily.temperature_2m_min, daily.time.length)) return null
+    if (!isValidOptionalNumberSeries(daily.weather_code, daily.time.length)) return null
+    hasDaily = daily.time.length > 0 && (
+      hasUsableNumber(daily.temperature_2m_max) ||
+      hasUsableNumber(daily.temperature_2m_min) ||
+      hasUsableNumber(daily.weather_code)
+    )
+  }
+
+  if (!hasCurrent && !hasDaily) return null
+  return parsed
+}
+
 function parseOpenMeteoForecast(raw) {
   try {
-    var parsed = JSON.parse(String(raw || ""))
-    if (!isPlainObject(parsed) || parsed.error === true) return null
+    return validateOpenMeteoForecast(JSON.parse(String(raw || "")))
+  } catch (e) {
+    return null
+  }
+}
 
-    var hasCurrent = false
-    if (parsed.current !== undefined && parsed.current !== null) {
-      if (!isPlainObject(parsed.current)) return null
-      var c = parsed.current
-      if (!isOptionalFiniteNumber(c.temperature_2m)) return null
-      if (!isOptionalFiniteNumber(c.apparent_temperature)) return null
-      if (!isOptionalFiniteNumber(c.relative_humidity_2m)) return null
-      if (!isOptionalFiniteNumber(c.wind_speed_10m)) return null
-      if (!isOptionalFiniteNumber(c.weather_code)) return null
-      if (!isOptionalFiniteNumber(c.is_day)) return null
-      hasCurrent = parseFiniteNumber(c.temperature_2m) !== null
+function parseWeatherCache(raw, expectedProvider, expectedLocation, nowMs) {
+  try {
+    if (typeof raw !== "string" || raw === "") return null
+    if (utf8ByteLength(raw) > WEATHER_CACHE_MAX_BYTES) return null
+    var c = JSON.parse(raw)
+    if (!isPlainObject(c)) return null
+    var now = isFinite(Number(nowMs)) ? Number(nowMs) : Date.now()
+    if (c.version !== 1 || c.provider !== expectedProvider || c.location !== expectedLocation) return null
+    if (typeof c.updatedAt !== "number" || !isFinite(c.updatedAt) || c.updatedAt <= 0 || c.updatedAt > now + 300000) return null
+    var report = null
+    if (c.report !== undefined && c.report !== null) {
+      report = validateWttrReport(c.report)
+      if (!report) return null
     }
-
-    var hasDaily = false
-    if (parsed.daily !== undefined && parsed.daily !== null) {
-      if (!isPlainObject(parsed.daily)) return null
-      var daily = parsed.daily
-      if (!Array.isArray(daily.time) || daily.time.length > COLLECTION_LIMITS.forecastDays) return null
-      for (var i = 0; i < daily.time.length; ++i) {
-        if (!isIsoDateString(daily.time[i])) return null
-      }
-      if (!isValidOptionalNumberSeries(daily.temperature_2m_max, daily.time.length)) return null
-      if (!isValidOptionalNumberSeries(daily.temperature_2m_min, daily.time.length)) return null
-      if (!isValidOptionalNumberSeries(daily.weather_code, daily.time.length)) return null
-      hasDaily = daily.time.length > 0 && (
-        hasUsableNumber(daily.temperature_2m_max) ||
-        hasUsableNumber(daily.temperature_2m_min) ||
-        hasUsableNumber(daily.weather_code)
-      )
+    var daily = null
+    if (c.daily !== undefined && c.daily !== null) {
+      daily = validateOpenMeteoForecast(c.daily)
+      if (!daily) return null
     }
-
-    if (!hasCurrent && !hasDaily) return null
-    return parsed
+    if (!report && !daily) return null
+    return {
+      updatedAt: c.updatedAt,
+      report: report,
+      daily: daily
+    }
   } catch (e) {
     return null
   }
@@ -622,6 +659,7 @@ if (typeof module !== "undefined") {
     COLLECTION_LIMITS: COLLECTION_LIMITS,
     MIN_CURL_VERSION: MIN_CURL_VERSION,
     CURL_VERSION_MAX_BYTES: CURL_VERSION_MAX_BYTES,
+    WEATHER_CACHE_MAX_BYTES: WEATHER_CACHE_MAX_BYTES,
     CURL_NORMAL_EXIT: CURL_NORMAL_EXIT,
     HTTP_STATUS_TRAILER_BYTES: HTTP_STATUS_TRAILER_BYTES,
     OPEN_METEO_USER_AGENT: OPEN_METEO_USER_AGENT,
@@ -637,8 +675,11 @@ if (typeof module !== "undefined") {
     buildCurlCommand: buildCurlCommand,
     isTransferAccepted: isTransferAccepted,
     extractHttpResponse: extractHttpResponse,
+    validateWttrReport: validateWttrReport,
     parseWttrReport: parseWttrReport,
+    validateOpenMeteoForecast: validateOpenMeteoForecast,
     parseOpenMeteoForecast: parseOpenMeteoForecast,
+    parseWeatherCache: parseWeatherCache,
     parseLocationFile: parseLocationFile,
     isAutoLocation: isAutoLocation,
     effectiveLocation: effectiveLocation,

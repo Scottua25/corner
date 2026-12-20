@@ -5,10 +5,12 @@ import Quickshell.Services.UPower
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
+import ".." as Corner
 import "Model.js" as Model
 
 Panel {
   id: root
+  property bool destroying: false
   moduleName: "omarchy.power"
   ipcTarget: ""
   readonly property real preferredContentHeight: keyCatcher.implicitHeight
@@ -137,10 +139,13 @@ Panel {
 
   function refresh(full) {
     if (!opened || !batteryPresent) return
-    if (batteryProc.running) { if (full) fullTelemetryPending = true; return }
+    if (batteryProc.running && !batteryProc.settled) { if (full) fullTelemetryPending = true; return }
     requestFull = !!full
-    batteryProc.command = ["/bin/sh", decodeURIComponent(String(Qt.resolvedUrl("telemetry.sh")).replace(/^file:\/\//, "")), full ? "all" : "dynamic"]
-    batteryProc.running = true
+    batteryProc.startCommand([
+      "/bin/sh",
+      decodeURIComponent(String(Qt.resolvedUrl("telemetry.sh")).replace(/^file:\/\//, "")),
+      full ? "all" : "dynamic"
+    ], true)
   }
 
   function updateTelemetry(raw) {
@@ -171,10 +176,75 @@ Panel {
     }
   }
 
+  property int actionTimeoutMs: 15000
+  property int processKillDelayMs: 2500
+
+  readonly property string _actionGroupWrapper:
+    "cancelled=0; in_wait=0; cpid=\"\"\n" +
+    "terminate_all() {\n" +
+    "  trap '' TERM INT\n" +
+    "  if [ -n \"$cpid\" ]; then\n" +
+    "    kill -TERM -- \"-$cpid\" \"$cpid\" 2>/dev/null\n" +
+    "    for _ in 1 2 3 4 5; do\n" +
+    "      kill -0 -- \"-$cpid\" 2>/dev/null || kill -0 \"$cpid\" 2>/dev/null || break\n" +
+    "      sleep 0.1\n" +
+    "    done\n" +
+    "    kill -KILL -- \"-$cpid\" \"$cpid\" 2>/dev/null\n" +
+    "  fi\n" +
+    "  wait 2>/dev/null\n" +
+    "  exit 143\n" +
+    "}\n" +
+    "on_signal() { cancelled=1; if [ \"$in_wait\" -eq 1 ]; then terminate_all; fi; }\n" +
+    "trap on_signal TERM INT\n" +
+    "[ \"$cancelled\" -eq 0 ] || exit 143\n" +
+    "setsid \"$@\" </dev/null >/dev/null 2>&1 &\n" +
+    "cpid=$!\n" +
+    "[ \"$cancelled\" -eq 0 ] || terminate_all\n" +
+    "in_wait=1\n" +
+    "[ \"$cancelled\" -eq 0 ] || terminate_all\n" +
+    "wait \"$cpid\"\n" +
+    "rc=$?\n" +
+    "in_wait=0\n" +
+    "[ \"$cancelled\" -eq 0 ] || terminate_all\n" +
+    "if kill -0 -- \"-$cpid\" 2>/dev/null; then\n" +
+    "  kill -TERM -- \"-$cpid\" 2>/dev/null; sleep 0.1; kill -KILL -- \"-$cpid\" 2>/dev/null\n" +
+    "fi\n" +
+    "exit \"$rc\""
+
   function setProfile(profile) {
-    if (!profile || actionProc.running) return
-    actionProc.command = ["omarchy-powerprofiles-set", root.discharging ? "battery" : "ac", profile]
+    if (!profile || actionProc.running || !actionProc.settled) return
+    actionProc.runId += 1
+    actionProc.activeRunId = actionProc.runId
+    actionProc.hasStarted = false
+    actionProc.settled = false
+    actionProc.termSent = false
+    actionProc.killSent = false
+    actionKillTimer.stop()
+    actionDeadline.restart()
+    actionProc.command = ["bash", "-c", _actionGroupWrapper, "corner-power-action", "omarchy-powerprofiles-set", root.discharging ? "battery" : "ac", profile]
     actionProc.running = true
+  }
+
+  function terminateActionProc() {
+    if (!actionProc.running) {
+      actionKillTimer.stop()
+      return
+    }
+    if (!actionProc.termSent) {
+      actionProc.termSent = true
+      actionProc.signal(15)
+      if (processKillDelayMs > 0) actionKillTimer.restart()
+    }
+  }
+
+  function cancelActionProc() {
+    actionProc.runId += 1
+    actionProc.activeRunId = 0
+    actionProc.hasStarted = false
+    actionProc.settled = true
+    actionDeadline.stop()
+    if (actionProc.running) terminateActionProc()
+    else actionKillTimer.stop()
   }
 
   function togglePercentage() {
@@ -189,42 +259,120 @@ Panel {
         // Deferred: closing here writes the very property whose change
         // is being notified, which QML reports as a binding loop for
         // Panel.opened on every open attempt without a battery.
-        Qt.callLater(function() { root.close() })
+        Qt.callLater(function() { if (root && !root.destroying) root.close() })
         return
       }
 
       rawTelemetry = ({})
       refresh(true)
-      if (!profilesProc.running) profilesProc.running = true
+      if (!profilesProc.running || profilesProc.settled) profilesProc.startCommand(["omarchy-powerprofiles-list", "--active-state"], true)
       var idx = profiles.indexOf(activeProfile)
       profileIndex = idx >= 0 ? idx : 0
       cursorActive = false
     } else {
-      batteryProc.running = false
-      profilesProc.running = false
+      batteryProc.cancel()
+      profilesProc.cancel()
       fullTelemetryPending = false
     }
+  }
+
+  Component.onDestruction: {
+    destroying = true
+    batteryProc.cancel()
+    profilesProc.cancel()
+    cancelActionProc()
+    actionDeadline.stop()
+    actionKillTimer.stop()
   }
 
   onBatteryPresentChanged: if (!batteryPresent) close()
 
   visible: batteryPresent
 
-  Process {
+  Corner.BoundedProcess {
     id: batteryProc
-    stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.updateTelemetry(text) }
-    onExited: if (root.opened && root.fullTelemetryPending) { root.fullTelemetryPending = false; Qt.callLater(function() { root.refresh(true) }) }
+    maxBytes: 16384
+    timeoutMs: 5000
+    killDelayMs: root.processKillDelayMs
+    onCompleted: function(ok, output) {
+      if (ok && root.opened) root.updateTelemetry(output)
+      if (root.opened && root.fullTelemetryPending) {
+        root.fullTelemetryPending = false
+        Qt.callLater(function() { if (root && !root.destroying) root.refresh(true) })
+      }
+    }
   }
 
-  Process {
+  Corner.BoundedProcess {
     id: profilesProc
-    command: ["omarchy-powerprofiles-list", "--active-state"]
-    stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.updateProfiles(text) }
+    maxBytes: 4096
+    timeoutMs: 8000
+    killDelayMs: root.processKillDelayMs
+    onCompleted: function(ok, output) {
+      if (ok && root.opened) root.updateProfiles(output)
+    }
+  }
+
+  Timer {
+    id: actionDeadline
+    interval: Math.max(100, root.actionTimeoutMs)
+    repeat: false
+    onTriggered: {
+      if (actionProc.settled || actionProc.activeRunId === 0) return
+      actionProc.settled = true
+      actionProc.activeRunId = 0
+      root.terminateActionProc()
+      if (root.opened) root.refresh(true)
+    }
+  }
+
+  Timer {
+    id: actionKillTimer
+    interval: Math.max(100, root.processKillDelayMs)
+    repeat: false
+    onTriggered: {
+      if (actionProc.running && actionProc.activeRunId !== actionProc.runId && !actionProc.killSent) {
+        actionProc.killSent = true
+        actionProc.signal(9)
+      }
+    }
   }
 
   Process {
     id: actionProc
-    onExited: root.refresh(true)
+    running: false
+    property int runId: 0
+    property int activeRunId: 0
+    property bool hasStarted: false
+    property bool settled: true
+    property bool termSent: false
+    property bool killSent: false
+    onStarted: if (!settled && activeRunId !== 0) hasStarted = true
+    onExited: function(exitCode, exitStatus) {
+      actionDeadline.stop()
+      var expectedId = activeRunId
+      if (settled || expectedId === 0 || !hasStarted) return
+      settled = true
+      activeRunId = 0
+      if (root.opened) root.refresh(true)
+    }
+    onRunningChanged: {
+      if (!running) {
+        actionDeadline.stop()
+        actionKillTimer.stop()
+        termSent = false
+        killSent = false
+        if (!settled && activeRunId !== 0 && !hasStarted) {
+          var failedId = activeRunId
+          Qt.callLater(function() {
+            if (!root || root.destroying || !actionProc || actionProc.settled || actionProc.activeRunId !== failedId || actionProc.running || actionProc.hasStarted) return
+            actionProc.settled = true
+            actionProc.activeRunId = 0
+            if (root.opened) root.refresh(true)
+          })
+        }
+      }
+    }
   }
 
   Timer { interval: 5000; running: root.opened; repeat: true; onTriggered: root.refresh(false) }

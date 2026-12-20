@@ -234,4 +234,31 @@ assert.deepStrictEqual(Model.parseGeocodingResults(JSON.stringify(mixedGeo)), [
   { name: 'Paris', description: 'Ile-de-France, France', latitude: 48.85, longitude: 2.35 }
 ])
 
+// Weather cache schema validation (Finding #5)
+const cacheWttr = { current_condition: [{ temp_C: '20', temp_F: '68', weatherCode: '113' }] }
+const cacheDaily = { current: { temperature_2m: 20, weather_code: 0, is_day: 1 }, daily: { time: ['2026-12-09'], temperature_2m_max: [22], temperature_2m_min: [10], weather_code: [0] } }
+const cacheNow = 1796750000000
+const goodCache = JSON.stringify({
+  version: 1,
+  provider: 'wttr.in+open-meteo|default',
+  location: 'Paris',
+  updatedAt: cacheNow - 60000,
+  report: cacheWttr,
+  daily: cacheDaily
+})
+const parsedCache = Model.parseWeatherCache(goodCache, 'wttr.in+open-meteo|default', 'Paris', cacheNow)
+assert.ok(parsedCache && parsedCache.report && parsedCache.daily)
+assert.strictEqual(parsedCache.updatedAt, cacheNow - 60000)
+
+// Rejects mismatched provider/location/version, future timestamp, empty payload, and schema-invalid report/daily
+assert.strictEqual(Model.parseWeatherCache(goodCache, 'wttr.in+open-meteo|other', 'Paris', cacheNow), null)
+assert.strictEqual(Model.parseWeatherCache(goodCache, 'wttr.in+open-meteo|default', 'London', cacheNow), null)
+assert.strictEqual(Model.parseWeatherCache(JSON.stringify({ version: 2, provider: 'p', location: 'l', updatedAt: cacheNow, report: cacheWttr }), 'p', 'l', cacheNow), null)
+assert.strictEqual(Model.parseWeatherCache(JSON.stringify({ version: 1, provider: 'p', location: 'l', updatedAt: cacheNow + 400000, report: cacheWttr }), 'p', 'l', cacheNow), null)
+assert.strictEqual(Model.parseWeatherCache(JSON.stringify({ version: 1, provider: 'p', location: 'l', updatedAt: cacheNow, report: null, daily: null }), 'p', 'l', cacheNow), null)
+assert.strictEqual(Model.parseWeatherCache(JSON.stringify({ version: 1, provider: 'p', location: 'l', updatedAt: cacheNow, report: { current_condition: { length: 1000000000 } } }), 'p', 'l', cacheNow), null)
+assert.strictEqual(Model.parseWeatherCache(JSON.stringify({ version: 1, provider: 'p', location: 'l', updatedAt: cacheNow, daily: { daily: { time: ['not-a-date'] } } }), 'p', 'l', cacheNow), null)
+assert.strictEqual(Model.parseWeatherCache(JSON.stringify({ version: 1, provider: 'p', location: 'l', updatedAt: cacheNow, report: cacheWttr, daily: { current: { temperature_2m: 'NaN' } } }), 'p', 'l', cacheNow), null)
+assert.strictEqual(Model.parseWeatherCache(' '.repeat(Model.WEATHER_CACHE_MAX_BYTES + 1), 'p', 'l', cacheNow), null)
+
 console.log('Weather model and transfer validation tests passed')

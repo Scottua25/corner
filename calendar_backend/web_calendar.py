@@ -41,10 +41,14 @@ def google_webapp():
 
 
 def open_browser(url):
-    parsed = urlsplit(url)
-    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+    value = str(url or "").strip()
+    if not value or len(value) > 4096 or any(ord(ch) < 0x20 or ord(ch) == 0x7F or ch.isspace() for ch in value):
         raise ValueError("Only HTTPS calendar destinations are supported")
-    if not webbrowser.open(url):
+    parsed = urlsplit(value)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
+        raise ValueError("Only HTTPS calendar destinations are supported")
+    _ = parsed.port
+    if not webbrowser.open(value):
         raise RuntimeError("Could not open the browser")
 
 

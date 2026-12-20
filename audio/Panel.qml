@@ -7,6 +7,7 @@ import Quickshell.Services.Pipewire
 import qs.Ui
 import qs.Commons
 import qs.Commons as Commons
+import ".." as Corner
 import "Model.js" as Model
 
 Panel {
@@ -186,19 +187,21 @@ Panel {
       volumeSinkName = String(sink.name)
       return
     }
-    if (volumeSinkProc.running) {
+    if (volumeSinkProc.running && !volumeSinkProc.settled) {
       volumeSinkStale = true
       return
     }
     volumeSinkRequest = volumeSinkGeneration
-    volumeSinkProc.running = true
+    volumeSinkProc.startCommand(["omarchy-audio-output-sink"], true)
   }
 
   // An idle EasyEffects is resolved through its configured output device, which
   // changes without touching the Pipewire graph.
   FileView {
     path: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/easyeffects/db/easyeffectsrc"
-    watchChanges: true
+    preload: false
+    blockLoading: false
+    watchChanges: root.opened
     printErrors: false
     onFileChanged: if (root.opened) volumeSinkResolveTimer.restart()
   }
@@ -386,13 +389,22 @@ Panel {
       availabilityDebounce.stop()
       volumeSinkResolveTimer.stop()
       audioModelRefreshTimer.stop()
-      sinkAvailabilityProc.running = false
-      sourceAvailabilityProc.running = false
+      sinkAvailabilityProc.cancel()
+      sourceAvailabilityProc.cancel()
       volumeSinkGeneration++
       volumeSinkStale = false
-      volumeSinkProc.running = false
+      volumeSinkProc.cancel()
       clearDisplayAudioModels()
     }
+  }
+
+  Component.onDestruction: {
+    availabilityDebounce.stop()
+    volumeSinkResolveTimer.stop()
+    audioModelRefreshTimer.stop()
+    sinkAvailabilityProc.cancel()
+    sourceAvailabilityProc.cancel()
+    volumeSinkProc.cancel()
   }
 
   // Clamp / repair the cursor whenever any list refreshes underneath us.
@@ -683,44 +695,42 @@ Panel {
     enabled: root.opened && !!root.inputPeakNode
   }
 
-  Process {
+  Corner.BoundedProcess {
     id: sinkAvailabilityProc
-    command: ["omarchy-audio-sink-availability"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: if (root.opened) root.updateSinkAvailability(text)
+    maxBytes: 16384
+    timeoutMs: 8000
+    onCompleted: function(ok, output) {
+      if (ok && root.opened) root.updateSinkAvailability(output)
     }
   }
 
-  Process {
+  Corner.BoundedProcess {
     id: sourceAvailabilityProc
-    command: ["omarchy-audio-sink-availability", "sources"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: if (root.opened) root.sourceAvailability = Model.parseSinkAvailability(text)
+    maxBytes: 16384
+    timeoutMs: 8000
+    onCompleted: function(ok, output) {
+      if (ok && root.opened) root.sourceAvailability = Model.parseSinkAvailability(output)
     }
   }
 
-  Process {
+  Corner.BoundedProcess {
     id: volumeSinkProc
-    command: ["omarchy-audio-output-sink"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        if (root.volumeSinkRequest === root.volumeSinkGeneration) root.volumeSinkName = String(text).trim()
+    maxBytes: 4096
+    timeoutMs: 5000
+    onCompleted: function(ok, output) {
+      if (ok && root.opened && root.volumeSinkRequest === root.volumeSinkGeneration) {
+        root.volumeSinkName = String(output).trim()
       }
-    }
-    onExited: {
-      if (!root.opened || !root.volumeSinkStale) return
-      root.volumeSinkStale = false
-      // Deferred: the process still reports running while it signals exit.
-      Qt.callLater(root.resolveVolumeSink)
+      if (root.opened && root.volumeSinkStale) {
+        root.volumeSinkStale = false
+        Qt.callLater(root.resolveVolumeSink)
+      }
     }
   }
 
   function refreshAvailability() {
     if (!opened) return
-    if (!sinkAvailabilityProc.running) sinkAvailabilityProc.running = true
+    if (!sinkAvailabilityProc.busy) sinkAvailabilityProc.startCommand(["omarchy-audio-sink-availability"])
     // Quickshell does not type some virtual sources. Ask the compatibility
     // helper only when an untyped non-stream node might be such a source.
     var needsSourceLookup = false
@@ -728,7 +738,7 @@ Panel {
       var n = nodes[i]
       if (n && !n.audio && !n.isSink && !n.isStream && n.name) { needsSourceLookup = true; break }
     }
-    if (needsSourceLookup && !sourceAvailabilityProc.running) sourceAvailabilityProc.running = true
+    if (needsSourceLookup && !sourceAvailabilityProc.busy) sourceAvailabilityProc.startCommand(["omarchy-audio-sink-availability", "sources"])
   }
 
   Timer {

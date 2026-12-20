@@ -326,6 +326,34 @@ function formatPingLatency(ms, hasSamples, tr, fmt) {
   return f(value, value > 0 && value < 10 ? 1 : 0) + " ms"
 }
 
+function sanitizeSsid(value) {
+  var clean = String(value === undefined || value === null ? "" : value)
+    .replace(/[\x00-\x1f\x7f\u2028\u2029]+/g, " ")
+    .trim()
+  return clean.length > 128 ? clean.slice(0, 128) : clean
+}
+
+function isValidInterfaceName(value) {
+  if (typeof value !== "string") return false
+  if (value === "" || value === "." || value === ".." || value.length > 64) return false
+  return /^[a-zA-Z0-9_.-]+$/.test(value)
+}
+
+function connectedWifiSsid(networks) {
+  var list = Array.isArray(networks) ? networks : []
+  for (var i = 0; i < list.length; i++) {
+    if (list[i] && list[i].connected) return sanitizeSsid(list[i].name)
+  }
+  return ""
+}
+
+function wifiPillSubtitle(wifiEnabled, ssid, tr) {
+  var t = typeof tr === "function" ? tr : function(key, english) { return english }
+  if (!wifiEnabled) return t("off", "Off")
+  var clean = sanitizeSsid(ssid)
+  return clean !== "" ? clean : t("notConnected", "Not connected")
+}
+
 function wifiRow(network) {
   if (!network) return null
   // Primitives only: rows become list-model data, so a WifiNetwork here puts a
@@ -378,18 +406,108 @@ function canForgetNetwork(network) {
   return !!(network && network.known && !network.connected)
 }
 
+function validateEnterpriseCredentials(ssid, identity, passphrase) {
+  if (typeof ssid !== "string" || typeof identity !== "string" || typeof passphrase !== "string") {
+    return { ok: false, reason: "invalid" }
+  }
+  if (ssid.length === 0 || identity.length === 0 || passphrase.length === 0) {
+    return { ok: false, reason: "missing" }
+  }
+  if (ssid.length > 256 || identity.length > 256 || passphrase.length > 512) {
+    return { ok: false, reason: "invalid" }
+  }
+  if (/[\r\n\0]/.test(ssid) || /[\r\n\0]/.test(identity) || /[\r\n\0]/.test(passphrase)) {
+    return { ok: false, reason: "invalid" }
+  }
+  return { ok: true, reason: "" }
+}
+
 // The password arrives on stdin and reaches nmcli through the scriptable
 // `connection edit` editor -- argv is world-readable in /proc, so the secret
-// must never be an argument (printf is a bash builtin, so no process spawns
-// with it either).
+// must never be an argument (printf is a bash builtin feeding a kernel pipe,
+// so no process spawns with the secret and no temp file is created).
+// Every nmcli step runs in its own session (setsid) with a startup-safe signal
+// trap so cancellation/timeout terminates outstanding nmcli descendants and
+// deletes ONLY the freshly created UUID profile if it has not yet succeeded.
 var enterpriseConnectScript =
-  "u=$(uuidgen); IFS= read -r pw;" +
-  " nmcli connection add type wifi con-name \"$1\" ssid \"$1\" connection.uuid \"$u\"" +
-  " wifi-sec.key-mgmt wpa-eap 802-1x.eap peap 802-1x.phase2-auth mschapv2" +
-  " 802-1x.identity \"$2\" 802-1x.auth-timeout 8 >/dev/null" +
-  " && printf 'set 802-1x.password %s\\nsave\\nquit\\n' \"$pw\" | nmcli connection edit uuid \"$u\" >/dev/null" +
-  " && nmcli connection up uuid \"$u\"" +
-  " || { nmcli connection delete uuid \"$u\" >/dev/null 2>&1; false; }"
+  "cancelled=0; in_wait=0; created=0; established=0; cpid=\"\"; u=\"\"\n" +
+  "cleanup_profile() {\n" +
+  "  unset pw\n" +
+  "  if [ \"$created\" -eq 1 ] && [ \"$established\" -eq 0 ] && [ -n \"$u\" ]; then\n" +
+  "    nmcli connection delete uuid \"$u\" >/dev/null 2>&1 || true\n" +
+  "  fi\n" +
+  "}\n" +
+  "terminate_child() {\n" +
+  "  if [ -n \"$cpid\" ]; then\n" +
+  "    kill -TERM -- \"-$cpid\" \"$cpid\" 2>/dev/null\n" +
+  "    for _ in 1 2 3 4 5; do\n" +
+  "      kill -0 -- \"-$cpid\" 2>/dev/null || kill -0 \"$cpid\" 2>/dev/null || break\n" +
+  "      sleep 0.1\n" +
+  "    done\n" +
+  "    kill -KILL -- \"-$cpid\" \"$cpid\" 2>/dev/null\n" +
+  "    wait \"$cpid\" 2>/dev/null\n" +
+  "    cpid=\"\"\n" +
+  "  fi\n" +
+  "}\n" +
+  "abort_run() {\n" +
+  "  trap '' TERM INT\n" +
+  "  terminate_child\n" +
+  "  cleanup_profile\n" +
+  "  exit 143\n" +
+  "}\n" +
+  "on_signal() {\n" +
+  "  cancelled=1\n" +
+  "  if [ \"$in_wait\" -eq 1 ]; then abort_run; fi\n" +
+  "}\n" +
+  "trap on_signal TERM INT\n" +
+  "run_step() {\n" +
+  "  [ \"$cancelled\" -eq 0 ] || abort_run\n" +
+  "  setsid \"$@\" </dev/null >/dev/null 2>&1 &\n" +
+  "  cpid=$!\n" +
+  "  [ \"$cancelled\" -eq 0 ] || abort_run\n" +
+  "  in_wait=1\n" +
+  "  [ \"$cancelled\" -eq 0 ] || abort_run\n" +
+  "  wait \"$cpid\"\n" +
+  "  local rc=$?\n" +
+  "  in_wait=0\n" +
+  "  cpid=\"\"\n" +
+  "  [ \"$cancelled\" -eq 0 ] || abort_run\n" +
+  "  return \"$rc\"\n" +
+  "}\n" +
+  "[ \"$cancelled\" -eq 0 ] || exit 143\n" +
+  "IFS= read -r pw || exit 1\n" +
+  "case \"$pw\" in ''|*$'\\r'*) unset pw; exit 1;; esac\n" +
+  "u=$(uuidgen) && [ -n \"$u\" ] || { unset pw; exit 1; }\n" +
+  "[ \"$cancelled\" -eq 0 ] || { unset pw; exit 143; }\n" +
+  "created=1\n" +
+  "if ! run_step nmcli connection add type wifi con-name \"$1\" ssid \"$1\" connection.uuid \"$u\" wifi-sec.key-mgmt wpa-eap 802-1x.eap peap 802-1x.phase2-auth mschapv2 802-1x.identity \"$2\" 802-1x.auth-timeout 8; then\n" +
+  "  cleanup_profile\n" +
+  "  exit 1\n" +
+  "fi\n" +
+  "[ \"$cancelled\" -eq 0 ] || abort_run\n" +
+  "exec 3< <(printf 'set 802-1x.password %s\\nsave\\nquit\\n' \"$pw\")\n" +
+  "unset pw\n" +
+  "setsid nmcli connection edit uuid \"$u\" <&3 >/dev/null 2>&1 &\n" +
+  "cpid=$!\n" +
+  "exec 3<&-\n" +
+  "[ \"$cancelled\" -eq 0 ] || abort_run\n" +
+  "in_wait=1\n" +
+  "[ \"$cancelled\" -eq 0 ] || abort_run\n" +
+  "wait \"$cpid\"\n" +
+  "edit_rc=$?\n" +
+  "in_wait=0\n" +
+  "cpid=\"\"\n" +
+  "[ \"$cancelled\" -eq 0 ] || abort_run\n" +
+  "if [ \"$edit_rc\" -ne 0 ]; then\n" +
+  "  cleanup_profile\n" +
+  "  exit 1\n" +
+  "fi\n" +
+  "if ! run_step nmcli connection up uuid \"$u\"; then\n" +
+  "  cleanup_profile\n" +
+  "  exit 1\n" +
+  "fi\n" +
+  "established=1\n" +
+  "exit 0"
 
 function networkFailureReason(reason, needsCredentials, reasons, tr) {
   var t = typeof tr === "function" ? tr : function(key, english) { return english }
@@ -440,11 +558,16 @@ if (typeof module !== "undefined") {
     formatBytes: formatBytes,
     formatRate: formatRate,
     formatPingLatency: formatPingLatency,
+    sanitizeSsid: sanitizeSsid,
+    isValidInterfaceName: isValidInterfaceName,
+    connectedWifiSsid: connectedWifiSsid,
+    wifiPillSubtitle: wifiPillSubtitle,
     wifiRow: wifiRow,
     sortWifiRows: sortWifiRows,
     wifiSectionTitle: wifiSectionTitle,
     requiresCredentials: requiresCredentials,
     canForgetNetwork: canForgetNetwork,
+    validateEnterpriseCredentials: validateEnterpriseCredentials,
     enterpriseConnectScript: enterpriseConnectScript,
     networkFailureReason: networkFailureReason,
     shouldRepromptPassphrase: shouldRepromptPassphrase
