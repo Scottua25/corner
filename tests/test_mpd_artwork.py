@@ -1024,17 +1024,23 @@ FloatingWindow {{
             wrapper = root / "mpd_client_wrapper.py"
             wrapper.write_text(
                 f"#!/usr/bin/env python3\n"
-                f"import json, os, sys\n"
-                f"if len(sys.argv) >= 2 and sys.argv[1] == 'art' and 'Nav/Album 0/01.flac' in sys.argv:\n"
-                f"    gen = 0\n"
-                f"    ep = ''\n"
-                f"    for i, a in enumerate(sys.argv):\n"
-                f"        if a == '--generation' and i + 1 < len(sys.argv): gen = int(sys.argv[i+1])\n"
-                f"        if a == '--endpoint' and i + 1 < len(sys.argv): ep = sys.argv[i+1]\n"
-                f"    out = {{'ok': True, 'path': '/tmp/evil/' + ('a' * 64) + '.png', 'endpoint': {{'id': ep, 'kind': 'tcp', 'label': ep}}, 'connectionGeneration': gen}}\n"
-                f"    sys.stdout.write(json.dumps(out) + '\\n')\n"
-                f"    sys.stdout.flush()\n"
-                f"    sys.exit(0)\n"
+                f"import json, os, subprocess, sys\n"
+                f"if len(sys.argv) >= 2 and sys.argv[1] == 'art' and '--uri-stdin' in sys.argv:\n"
+                f"    assert 'Nav/Album 0/01.flac' not in sys.argv\n"
+                f"    raw_line = sys.stdin.readline()\n"
+                f"    payload = json.loads(raw_line) if raw_line.strip() else {{}}\n"
+                f"    if payload.get('uri') == 'Nav/Album 0/01.flac':\n"
+                f"        gen = 0\n"
+                f"        ep = ''\n"
+                f"        for i, a in enumerate(sys.argv):\n"
+                f"            if a == '--generation' and i + 1 < len(sys.argv): gen = int(sys.argv[i+1])\n"
+                f"            if a == '--endpoint' and i + 1 < len(sys.argv): ep = sys.argv[i+1]\n"
+                f"        out = {{'ok': True, 'path': '/tmp/evil/' + ('a' * 64) + '.png', 'endpoint': {{'id': ep, 'kind': 'tcp', 'label': ep}}, 'connectionGeneration': gen}}\n"
+                f"        sys.stdout.write(json.dumps(out) + '\\n')\n"
+                f"        sys.stdout.flush()\n"
+                f"        sys.exit(0)\n"
+                f"    p = subprocess.run([sys.executable, {json.dumps(CLIENT_SCRIPT)}] + sys.argv[1:], input=raw_line, text=True)\n"
+                f"    sys.exit(p.returncode)\n"
                 f"os.execv(sys.executable, [sys.executable, {json.dumps(CLIENT_SCRIPT)}] + sys.argv[1:])\n",
                 encoding="utf-8",
             )
@@ -1793,6 +1799,9 @@ FloatingWindow {{
                 f"        if a == '--generation' and i + 1 < len(sys.argv): gen = int(sys.argv[i+1])\n"
                 f"        if a == '--endpoint' and i + 1 < len(sys.argv): ep = sys.argv[i+1]\n"
                 f"        if a == '--uri' and i + 1 < len(sys.argv): uri = sys.argv[i+1]\n"
+                f"    if '--uri-stdin' in sys.argv:\n"
+                f"        raw_line = sys.stdin.readline()\n"
+                f"        uri = json.loads(raw_line).get('uri', '') if raw_line.strip() else ''\n"
                 f"    ep_obj = {{'id': ep, 'kind': 'tcp', 'label': ep}}\n"
                 f"    p = {json.dumps(str(valid_thumb_path))}\n"
                 f"    if uri == 'Bind/missing_ep.flac':\n"
@@ -2399,6 +2408,124 @@ FloatingWindow {{
             self.assertEqual(rep["expectedPageAfterRapidNav"], -1)
             self.assertGreaterEqual(rep["readyCountAfterRapidNav"], 3, f"Artwork scheduling was suppressed after rapid nav: {rep}")
             self.assertFalse(rep["pendingAfterPageMismatch"], f"Out-of-range page restore stayed stuck: {rep}")
+            self.assertEqual(_list_mpd_client_pids(srv.endpoint_id), [])
+
+    def test_backend_keeps_mpd_uris_out_of_helper_argv_for_artwork_and_queue_actions(self) -> None:
+        secret_uri = "https://alice:topsecret@stream.example.invalid/live/track.flac?token=secretToken42#frag"
+        img_png = make_png(128, 128, (0x44, 0x77, 0xBB))
+        with MockMpdServer(kind="tcp") as srv, tempfile.TemporaryDirectory(prefix="corner-mpd-stdin-qs-") as td:
+            cache_dir = os.path.join(td, "mpd-art")
+            os.makedirs(cache_dir, mode=0o700, exist_ok=True)
+            argv_log = os.path.join(td, "mpd-client-argv.log")
+            client_wrap = os.path.join(td, "mpd_client_wrap.py")
+            with open(client_wrap, "w", encoding="utf-8") as f:
+                f.write(
+                    "import runpy, sys\n"
+                    f"with open({argv_log!r}, 'a', encoding='utf-8') as lf:\n"
+                    "    lf.write(' '.join(sys.argv) + '\\n')\n"
+                    f"sys.path.insert(0, {os.path.dirname(CLIENT_SCRIPT)!r})\n"
+                    f"sys.argv[0] = {CLIENT_SCRIPT!r}\n"
+                    f"runpy.run_path({CLIENT_SCRIPT!r}, run_name='__main__')\n"
+                )
+
+            srv.queue = [(10, secret_uri)]
+            srv.readpicture_map[secret_uri] = (img_png, "image/png")
+            srv.status_map.update({
+                "state": "play",
+                "song": "0",
+                "songid": "10",
+                "playlist": "5",
+                "playlistlength": "1",
+                "elapsed": "5.0",
+                "duration": "180.0",
+            })
+            srv.current_song = {
+                "file": secret_uri,
+                "Artist": "Stream Artist",
+                "Album": "Stream Album",
+                "Id": "10",
+                "Pos": "0",
+                "duration": "180.0",
+            }
+            srv.auto_idle_on_mutations = True
+
+            qml = f"""
+import QtQuick
+import Quickshell
+import "music" as Music
+
+FloatingWindow {{
+  id: root
+  visible: true
+  width: 480
+  height: 480
+  Music.Backend {{
+    id: backend
+    enabled: true
+    surfacePinned: true
+    activeView: "music"
+    clientPath: {json.dumps(client_wrap)}
+    endpointOverride: {json.dumps(srv.endpoint_id)}
+    mpdArtCacheDir: {json.dumps(cache_dir)}
+    teardownGraceMs: 200
+    onActionCompleted: function(ok, outcome, actionName, errMsg) {{
+      if (actionName === "append") {{
+        root.report.appendOk = ok
+        root.report.appendOutcome = outcome
+        root.report.appendErr = errMsg
+        root.done = true
+        backend.surfacePinned = false
+      }}
+    }}
+  }}
+  property bool appended: false
+  property bool done: false
+  property var report: ({{}})
+  Timer {{
+    interval: 80
+    repeat: true
+    running: true
+    property int ticks: 0
+    onTriggered: {{
+      ticks += 1
+      if (ticks > 200) {{
+        root.report.timeout = true
+        root.report.lastError = backend.lastError
+        root.report.actionBusy = backend.actionBusy
+        root.report.watching = backend.watching
+        root.report.activeArt = backend.activeArtworkJobs
+        console.log("M4_RESULT:" + JSON.stringify(root.report))
+        Qt.quit()
+        return
+      }}
+      if (!root.appended && backend.sessionReady && backend.currentSongArtworkUrl !== "") {{
+        root.report.title = backend.currentSong ? backend.currentSong.title : ""
+        root.report.artUrl = backend.currentSongArtworkUrl
+        root.appended = true
+        root.report.appendRet = backend.appendToQueue([{json.dumps(secret_uri)}])
+      }} else if (root.done && !backend.watching && backend.activeArtworkJobs === 0) {{
+        console.log("M4_RESULT:" + JSON.stringify(root.report))
+        Qt.quit()
+      }}
+    }}
+  }}
+}}
+"""
+            rep, out, err = _run_qs(qml, timeout=25.0)
+            _assert_clean_qml_logs(self, out, err)
+            self.assertFalse(rep.get("timeout"), f"Timed out: {rep}\nOUT:\n{out}\nERR:\n{err}")
+            self.assertEqual(rep.get("title"), "track")
+            self.assertTrue(str(rep.get("artUrl", "")).startswith("file://"), rep)
+            self.assertTrue(rep.get("appendOk"), rep)
+            self.assertEqual(len(srv.queue), 2, srv.queue)
+            self.assertEqual(srv.queue[-1][1], secret_uri)
+
+            logged = Path(argv_log).read_text(encoding="utf-8")
+            self.assertIn("--uri-stdin", logged)
+            self.assertIn("--uris-stdin", logged)
+            self.assertNotIn("topsecret", logged)
+            self.assertNotIn("secretToken42", logged)
+            self.assertNotIn("stream.example.invalid", logged)
             self.assertEqual(_list_mpd_client_pids(srv.endpoint_id), [])
 
 

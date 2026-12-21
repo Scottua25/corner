@@ -336,14 +336,15 @@ def _terminate_process_group(proc, wait_seconds=0.25):
             pass
 
 
-def _run_subprocess_guarded(cmd, timeout_seconds, cwd=None, env=None, preexec_fn=None, capture_stdout_limit=0, cancel_state=None, cancel_fd=-1):
+def _run_subprocess_guarded(cmd, timeout_seconds, cwd=None, env=None, preexec_fn=None, capture_stdout_limit=0, cancel_state=None, cancel_fd=-1, stdin_bytes=None):
     """Run a child in its own process group with async-signal-safe SIGTERM handling.
 
     Installs signal handlers BEFORE spawning so SIGTERM during startup cannot
     orphan the child process group. When `cancel_state` is provided by a caller
     managing a multi-step operation, that shared signal state is reused across
-    steps so SIGTERM cannot slip between attempts. Returns
-    (rc, stdout_bytes, timed_out, interrupted).
+    steps so SIGTERM cannot slip between attempts. Optional `stdin_bytes` is
+    written non-blockingly over a private pipe and closed immediately once sent.
+    Returns (rc, stdout_bytes, timed_out, interrupted).
     """
     own_handlers = cancel_state is None
     interrupted = {"signum": 0} if own_handlers else cancel_state
@@ -357,12 +358,13 @@ def _run_subprocess_guarded(cmd, timeout_seconds, cwd=None, env=None, preexec_fn
         prev_term = signal.signal(signal.SIGTERM, handle_signal)
         prev_int = signal.signal(signal.SIGINT, handle_signal)
     proc = None
+    in_stream_closed = False
     try:
         if interrupted["signum"] != 0:
             return 128 + interrupted["signum"], b"", False, True
 
         popen_kwargs = {
-            "stdin": subprocess.DEVNULL,
+            "stdin": subprocess.PIPE if stdin_bytes is not None else subprocess.DEVNULL,
             "stdout": subprocess.PIPE if capture_stdout_limit > 0 else subprocess.DEVNULL,
             "stderr": subprocess.DEVNULL,
             "cwd": cwd,
@@ -385,6 +387,20 @@ def _run_subprocess_guarded(cmd, timeout_seconds, cwd=None, env=None, preexec_fn
             out_fd = proc.stdout.fileno()
             os.set_blocking(out_fd, False)
 
+        in_view = memoryview(stdin_bytes) if stdin_bytes is not None else None
+        in_offset = 0
+        in_fd = None
+        if proc.stdin is not None:
+            if not in_view:
+                try:
+                    proc.stdin.close()
+                except OSError:
+                    pass
+                in_stream_closed = True
+            else:
+                in_fd = proc.stdin.fileno()
+                os.set_blocking(in_fd, False)
+
         deadline = time.monotonic() + max(0.0, float(timeout_seconds))
         timed_out = False
         import select
@@ -394,20 +410,39 @@ def _run_subprocess_guarded(cmd, timeout_seconds, cwd=None, env=None, preexec_fn
                 timed_out = True
                 break
             rlist = []
+            wlist = []
             if out_fd is not None:
                 rlist.append(out_fd)
             if cancel_fd is not None and cancel_fd >= 0:
                 rlist.append(cancel_fd)
-            if rlist:
-                wait_slice = min(0.05 if out_fd is None else 0.1, remaining)
+            if in_fd is not None:
+                wlist.append(in_fd)
+            if rlist or wlist:
+                wait_slice = min(0.05 if (out_fd is None and in_fd is None) else 0.1, remaining)
                 try:
-                    ready, _, _ = select.select(rlist, [], [], wait_slice)
+                    ready_r, ready_w, _ = select.select(rlist, wlist, [], wait_slice)
                 except InterruptedError:
                     continue
-                if cancel_fd is not None and cancel_fd >= 0 and cancel_fd in ready:
+                if cancel_fd is not None and cancel_fd >= 0 and cancel_fd in ready_r:
                     if interrupted["signum"] != 0:
                         break
-                if out_fd is not None and out_fd in ready:
+                if in_fd is not None and in_fd in ready_w:
+                    try:
+                        written = os.write(in_fd, in_view[in_offset:])
+                        if written > 0:
+                            in_offset += written
+                    except BlockingIOError:
+                        pass
+                    except OSError:
+                        in_offset = len(in_view)
+                    if in_offset >= len(in_view):
+                        in_fd = None
+                        try:
+                            proc.stdin.close()
+                        except OSError:
+                            pass
+                        in_stream_closed = True
+                if out_fd is not None and out_fd in ready_r:
                     try:
                         chunk = os.read(out_fd, 4096)
                     except BlockingIOError:
@@ -424,7 +459,7 @@ def _run_subprocess_guarded(cmd, timeout_seconds, cwd=None, env=None, preexec_fn
                     break
                 time.sleep(min(0.05, remaining))
 
-            if proc.poll() is not None and out_fd is None:
+            if proc.poll() is not None and out_fd is None and in_fd is None:
                 break
 
         if interrupted["signum"] != 0:
@@ -446,6 +481,16 @@ def _run_subprocess_guarded(cmd, timeout_seconds, cwd=None, env=None, preexec_fn
             signal.signal(signal.SIGTERM, prev_term)
             signal.signal(signal.SIGINT, prev_int)
         if proc is not None:
+            if proc.stdin is not None and not in_stream_closed:
+                try:
+                    proc.stdin.close()
+                except OSError:
+                    pass
+            if proc.stdout is not None:
+                try:
+                    proc.stdout.close()
+                except OSError:
+                    pass
             if proc.poll() is None or interrupted["signum"] != 0:
                 _terminate_process_group(proc)
             if proc.stdout is not None:
@@ -835,10 +880,25 @@ def _check_curl_supported(curl_binary):
     return bin_path
 
 
+def _format_curl_config_url(url):
+    """Format a validated remote URL as a curl `--config -` directive.
+
+    Keeping the URL on curl's stdin prevents authentication query parameters
+    from appearing in `/proc/<pid>/cmdline`.
+    """
+    if not isinstance(url, str) or not url or len(url) > MAX_URL_LENGTH:
+        raise ArtworkError("invalid_url")
+    if any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in url):
+        raise ArtworkError("invalid_url")
+    escaped = url.replace("\\", "\\\\").replace('"', '\\"')
+    return f'url = "{escaped}"\n'.encode("utf-8")
+
+
 def _fetch_remote_bounded(url, dest_path, curl_binary, allow_loopback_http=False):
     bin_path = _check_curl_supported(curl_binary)
     scheme = urlsplit(url).scheme.lower()
     proto = "=http" if (scheme == "http" and allow_loopback_http) else "=https"
+    curl_stdin = _format_curl_config_url(url)
     cmd = [
         bin_path,
         "-q",
@@ -854,12 +914,13 @@ def _fetch_remote_bounded(url, dest_path, curl_binary, allow_loopback_http=False
         "--max-filesize", str(MAX_ARTWORK_BYTES),
         "--output", dest_path,
         "--write-out", "%{http_code}",
-        "--", url,
+        "--config", "-",
     ]
     rc, out, timed_out, interrupted = _run_subprocess_guarded(
         cmd,
         timeout_seconds=CURL_MAX_TIME_SECONDS + 2.0,
         capture_stdout_limit=64,
+        stdin_bytes=curl_stdin,
     )
     if interrupted:
         raise ArtworkError("cancelled")
@@ -1286,6 +1347,28 @@ def _emit_json(payload):
     sys.stdout.buffer.flush()
 
 
+def _read_url_from_stdin(max_bytes=MAX_URL_LENGTH * 4):
+    """Read a single newline-terminated URL from stdin with a hard byte bound."""
+    limit = max(64, int(max_bytes))
+    try:
+        raw = sys.stdin.buffer.readline(limit + 1)
+    except OSError:
+        return None
+    if not raw or len(raw) > limit:
+        return None
+    try:
+        text = raw.decode("utf-8", errors="strict")
+    except UnicodeDecodeError:
+        return None
+    if text.endswith("\n"):
+        text = text[:-1]
+    if text.endswith("\r"):
+        text = text[:-1]
+    if not text or "\r" in text or "\n" in text or "\x00" in text:
+        return None
+    return text
+
+
 def main(argv):
     if len(argv) < 2:
         _emit_json({"ok": False, "reason": "invalid_args"})
@@ -1306,6 +1389,7 @@ def main(argv):
     curl_binary = "curl"
     allow_loopback_http = False
     decoder_pref = "auto"
+    url_from_stdin = False
     url = None
 
     i = 0
@@ -1323,18 +1407,27 @@ def main(argv):
         elif arg == "--allow-loopback-http":
             allow_loopback_http = True
             i += 1
+        elif arg == "--url-stdin":
+            url_from_stdin = True
+            i += 1
         elif arg == "--":
-            if i + 2 != len(rest):
+            if url_from_stdin or i + 2 != len(rest):
                 _emit_json({"ok": False, "reason": "invalid_args"})
                 return 2
             url = rest[i + 1]
             break
-        elif url is None and not arg.startswith("-"):
+        elif url is None and not url_from_stdin and not arg.startswith("-"):
             url = arg
             i += 1
         else:
             _emit_json({"ok": False, "reason": "invalid_args"})
             return 2
+
+    if url_from_stdin:
+        if url is not None:
+            _emit_json({"ok": False, "reason": "invalid_args"})
+            return 2
+        url = _read_url_from_stdin()
 
     if not url:
         _emit_json({"ok": False, "reason": "invalid_args"})

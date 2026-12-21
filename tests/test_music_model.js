@@ -13,6 +13,49 @@ const M = modelModule.exports;
 assert.strictEqual(M.fallbackTitleFromUri('AlbumA/01-alpha.flac'), '01-alpha');
 assert.strictEqual(M.fallbackTitleFromUri('single.mp3'), 'single');
 assert.strictEqual(M.fallbackTitleFromUri(''), '');
+// Strip credentials, query strings, and fragments from stream/track URIs
+assert.strictEqual(
+  M.fallbackTitleFromUri('https://alice:topsecret@radio.example.com:8443/live/chill.mp3?u=alice&t=deadbeef&s=salt#frag'),
+  'chill'
+);
+assert.strictEqual(
+  M.fallbackTitleFromUri('https://alice:topsecret@radio.example.com:8443/?token=secret#frag'),
+  'radio.example.com'
+);
+assert.strictEqual(
+  M.fallbackTitleFromUri('https://alice:topsecret@radio.example.com?token=secret'),
+  'radio.example.com'
+);
+assert.strictEqual(
+  M.fallbackTitleFromUri('https://alice:topsecret@/?token=secret'),
+  ''
+);
+assert.strictEqual(
+  M.fallbackTitleFromUri('http://user:pass@[::1]:8000/stream?api_key=xyz#part'),
+  'stream'
+);
+assert.strictEqual(
+  M.fallbackTitleFromUri('http://user:pass@[::1]:8000/?api_key=xyz'),
+  '[::1]'
+);
+assert.strictEqual(
+  M.fallbackTitleFromUri('https://example.com/subsonic/rest/stream?id=42&u=alice&t=secret&s=salt'),
+  'stream'
+);
+assert.strictEqual(
+  M.fallbackTitleFromUri('file:///home/music/Track%201.flac?ignored=1#h'),
+  'Track%201'
+);
+assert.strictEqual(M.fallbackTitleFromUri('Artist/my@song.mp3'), 'my@song');
+var bareCredFallback = M.fallbackTitleFromUri('alice:topsecret@stream.example?token=secret#frag');
+assert.strictEqual(bareCredFallback.indexOf('topsecret'), -1);
+assert.strictEqual(bareCredFallback.indexOf('secret'), -1);
+assert.strictEqual(bareCredFallback.indexOf('?'), -1);
+assert.strictEqual(bareCredFallback.indexOf('#'), -1);
+var credOnlyLibTrack = M.normalizeLibraryItem({ kind: 'track', uri: 'https://alice:topsecret@/?token=secret' });
+assert.ok(credOnlyLibTrack);
+assert.strictEqual(credOnlyLibTrack.displayName, 'Unknown track');
+assert.strictEqual(credOnlyLibTrack.name, 'Unknown track');
 
 assert.strictEqual(M.backoffDelayMs(0), 1000);
 assert.strictEqual(M.backoffDelayMs(1), 2000);
@@ -989,8 +1032,18 @@ assert.strictEqual(M.parseMpdArtworkMetadata('{bad json'), null);
 
 assert.deepStrictEqual(
   M.buildMpdArtworkArgs({ kind: 'current', uri: 'A/01.flac' }, 'tcp:127.0.0.1:6600', 3, '/tmp/mpd-art', 'auto', 5),
-  ['art', '--endpoint', 'tcp:127.0.0.1:6600', '--generation', '3', '--timeout', '5', '--cache-dir', '/tmp/mpd-art', '--uri', 'A/01.flac']
+  ['art', '--endpoint', 'tcp:127.0.0.1:6600', '--generation', '3', '--timeout', '5', '--cache-dir', '/tmp/mpd-art', '--uri-stdin']
 );
+assert.strictEqual(
+  M.buildMpdArtworkStdin({ kind: 'current', uri: 'https://u:p@stream.invalid/track?token=secret' }),
+  '{"uri":"https://u:p@stream.invalid/track?token=secret"}\n'
+);
+assert.strictEqual(
+  M.buildMpdArtworkArgs({ kind: 'current', uri: 'https://u:p@stream.invalid/track?token=secret' }, 'tcp:127.0.0.1:6600', 3, '/tmp/mpd-art', 'auto', 5).join(' ').indexOf('secret'),
+  -1
+);
+assert.strictEqual(M.buildMpdArtworkStdin(albSpec1), '');
+assert.strictEqual(M.buildMpdArtworkStdin({ kind: 'current', uri: 'bad\nuri' }), null);
 assert.deepStrictEqual(
   M.buildMpdArtworkArgs(albSpec1, 'unix:/run/mpd/socket', 4, '/tmp/mpd-art', 'ffmpeg', 5),
   ['art', '--endpoint', 'unix:/run/mpd/socket', '--generation', '4', '--timeout', '5', '--cache-dir', '/tmp/mpd-art', '--decoder', 'ffmpeg', '--album', 'Dark Side', '--artist-mode', 'albumartist', '--album-artist', 'Pink Floyd', '--genre', 'Rock']

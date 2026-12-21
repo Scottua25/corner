@@ -668,14 +668,65 @@ def normalize_status(
     }
 
 
+_URI_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
+
+
+def fallback_title_from_uri(uri: str) -> str:
+    """Derive a safe display title from a track/stream URI without credentials, query, or fragment."""
+    s = str(uri or "").strip()
+    if not s:
+        return ""
+    for sep in ("#", "?"):
+        idx = s.find(sep)
+        if idx >= 0:
+            s = s[:idx]
+    s = s.strip()
+    if not s:
+        return ""
+    m = _URI_SCHEME_RE.match(s)
+    if m:
+        rest = s[m.end():]
+        slash = rest.find("/")
+        if slash >= 0:
+            authority = rest[:slash]
+            path_part = rest[slash:].rstrip("/")
+        else:
+            authority = rest
+            path_part = ""
+        at = authority.rfind("@")
+        host_part = authority[at + 1:] if at >= 0 else authority
+        if host_part.startswith("["):
+            rb = host_part.find("]")
+            if rb >= 0:
+                host_part = host_part[:rb + 1]
+        elif ":" in host_part:
+            host_part = host_part.split(":", 1)[0]
+        if path_part:
+            base = path_part.rsplit("/", 1)[-1]
+            if "." in base and not base.startswith("."):
+                base = base.rsplit(".", 1)[0]
+            return base.strip()
+        return host_part.strip()
+    s = s.rstrip("/")
+    if not s:
+        return ""
+    if "/" in s:
+        base = s.rsplit("/", 1)[-1]
+    else:
+        at = s.rfind("@")
+        base = s[at + 1:] if at >= 0 else s
+    if "." in base and not base.startswith("."):
+        base = base.rsplit(".", 1)[0]
+    return base.strip()
+
+
 def normalize_song(kv: Dict[str, str]) -> Optional[Dict[str, Any]]:
     uri = kv.get("file", "")
     if not uri:
         return None
     title = kv.get("Title", "").strip()
     if not title:
-        base = os.path.basename(uri)
-        title = os.path.splitext(base)[0] if "." in base else base
+        title = fallback_title_from_uri(uri)
 
     def _int(name: str, default: int = -1) -> int:
         raw = kv.get(name)
@@ -1915,6 +1966,7 @@ def build_arg_parser() -> "argparse.ArgumentParser":
     p_call.add_argument("--query", default=None)
     p_call.add_argument("--max-items", type=int, default=MAX_NON_WINDOWED_ITEMS)
     p_call.add_argument("--container-kind", choices=("artist", "album", "genre", "folder", "playlist"), default=None)
+    p_call.add_argument("--uris-stdin", action="store_true", default=False)
     p_call.add_argument(
         "action",
         choices=(
@@ -1954,6 +2006,7 @@ def build_arg_parser() -> "argparse.ArgumentParser":
     p_art.add_argument("--decoder", choices=("auto", "magick", "ffmpeg", "none"), default="auto")
     p_art.add_argument("--no-cache", action="store_true", default=False)
     p_art.add_argument("--uri", default=None)
+    p_art.add_argument("--uri-stdin", action="store_true", default=False)
     p_art.add_argument("--album", default=None)
     p_art.add_argument("--album-artist", default=None)
     p_art.add_argument("--artist-mode", choices=("albumartist", "artist_fallback", "artist", "dec06", "untagged"), default="albumartist")

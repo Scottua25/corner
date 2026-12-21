@@ -697,21 +697,111 @@ class MediaArtworkHelperTest(unittest.TestCase):
 
     def test_https_curl_command_pins_https_redirects_strictly(self):
         captured = {}
-        def fake_run(cmd, **_kwargs):
+        def fake_run(cmd, **kwargs):
             captured["cmd"] = cmd
+            captured["stdin_bytes"] = kwargs.get("stdin_bytes")
             return (1, b"", False, False)
+        secret_url = "https://cdn.example.invalid/art.png?u=alice&t=supersecret&s=salt123"
         with tempfile.TemporaryDirectory() as td:
             dest = os.path.join(td, "out.bin")
             from unittest import mock
             with mock.patch.object(art, "_check_curl_supported", return_value="/usr/bin/curl"), \
                  mock.patch.object(art, "_run_subprocess_guarded", side_effect=fake_run):
                 with self.assertRaises(art.ArtworkError):
-                    art._fetch_remote_bounded("https://cdn.example.invalid/art.png", dest, "curl", allow_loopback_http=False)
+                    art._fetch_remote_bounded(secret_url, dest, "curl", allow_loopback_http=False)
         cmd = captured["cmd"]
+        self.assertEqual(cmd[1], "-q")
         self.assertIn("--location", cmd)
         self.assertEqual(cmd[cmd.index("--proto") + 1], "=https")
         self.assertEqual(cmd[cmd.index("--proto-redir") + 1], "=https")
         self.assertEqual(cmd[cmd.index("--max-redirs") + 1], str(art.CURL_MAX_REDIRS))
+        self.assertEqual(cmd[cmd.index("--config") + 1], "-")
+        self.assertNotIn(secret_url, cmd)
+        self.assertTrue(all("supersecret" not in str(a) for a in cmd), cmd)
+        self.assertEqual(captured["stdin_bytes"], f'url = "{secret_url}"\n'.encode("utf-8"))
+
+    def test_url_stdin_keeps_credentials_out_of_python_and_curl_argv(self):
+        if not shutil.which("curl"):
+            self.skipTest("curl unavailable")
+        valid_png = self.valid_png
+        seen_paths = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+            def log_message(self, *_args):
+                pass
+            def do_GET(self):
+                seen_paths.append(self.path)
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(valid_png)))
+                self.end_headers()
+                self.wfile.write(valid_png)
+
+        server = _ArtworkTestServer(("127.0.0.1", 0), Handler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory(prefix="corner-art-stdin-") as td:
+                cache_dir = Path(td) / "cache"
+                argv_log = Path(td) / "curl-argv.log"
+                real_curl = shutil.which("curl")
+                curl_wrap = Path(td) / "curl-wrap"
+                curl_wrap.write_text(
+                    f"#!/bin/sh\nprintf '%s\\n' \"$@\" >> {argv_log}\nexec {real_curl} \"$@\"\n",
+                    encoding="utf-8",
+                )
+                curl_wrap.chmod(0o755)
+                secret_url = f"http://127.0.0.1:{port}/cover.png?u=alice&t=supersecret99&s=salt42"
+                proc = subprocess.run(
+                    [
+                        sys.executable, str(HELPER), "fetch",
+                        "--cache-dir", str(cache_dir),
+                        "--curl-binary", str(curl_wrap),
+                        "--allow-loopback-http",
+                        "--url-stdin",
+                    ],
+                    input=secret_url + "\n",
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                    check=False,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                reply = json.loads(proc.stdout.strip())
+                self.assertTrue(reply["ok"], reply)
+                self.assertIn("/cover.png?u=alice&t=supersecret99&s=salt42", seen_paths)
+                logged_curl_argv = argv_log.read_text(encoding="utf-8")
+                self.assertNotIn("supersecret99", logged_curl_argv)
+                self.assertNotIn("salt42", logged_curl_argv)
+                self.assertNotIn("/cover.png", logged_curl_argv)
+                self.assertIn("--config", logged_curl_argv)
+
+                # Reject missing stdin and conflicting positional + --url-stdin
+                empty_proc = subprocess.run(
+                    [sys.executable, str(HELPER), "fetch", "--cache-dir", str(cache_dir), "--url-stdin"],
+                    input="",
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=False,
+                )
+                self.assertEqual(empty_proc.returncode, 2)
+                self.assertEqual(json.loads(empty_proc.stdout.strip())["reason"], "invalid_args")
+
+                conflict_proc = subprocess.run(
+                    [sys.executable, str(HELPER), "fetch", "--cache-dir", str(cache_dir), "--url-stdin", "--", secret_url],
+                    input=secret_url + "\n",
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=False,
+                )
+                self.assertEqual(conflict_proc.returncode, 2)
+                self.assertEqual(json.loads(conflict_proc.stdout.strip())["reason"], "invalid_args")
+        finally:
+            server.shutdown()
+            server.server_close()
 
 
 class MediaCardQuickshellIntegrationTest(unittest.TestCase):
@@ -968,6 +1058,178 @@ ShellRoot {{
                 self.assertTrue(out["ok2DiffersFromOk1"], out)
                 self.assertTrue(out["ok2Ready"], out)
                 self.assertEqual(out["afterDeactivateUrl"], "", out)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_mediacard_keeps_artwork_url_credentials_out_of_helper_and_curl_argv(self):
+        if not shutil.which("quickshell") or not shutil.which("curl"):
+            self.skipTest("quickshell or curl unavailable")
+
+        valid_png = make_png(200, 200, (0x44, 0x88, 0xCC))
+        seen_paths = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+            def log_message(self, *_args):
+                pass
+            def do_GET(self):
+                seen_paths.append(self.path)
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(valid_png)))
+                self.end_headers()
+                self.wfile.write(valid_png)
+
+        server = _ArtworkTestServer(("127.0.0.1", 0), Handler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory(prefix="corner-mediacard-cred-") as td:
+                root = Path(td)
+                qs = root / "qs"
+                qs.mkdir()
+                runtime = root / "runtime"
+                runtime.mkdir(mode=0o700)
+                home_dir = root / "home"
+                home_dir.mkdir(mode=0o700)
+                cache_dir = root / "cache"
+
+                for name in ("MediaCard.qml", "MediaModel.js"):
+                    shutil.copy2(ROOT / name, qs / name)
+                (qs / "music").mkdir(parents=True, exist_ok=True)
+                shutil.copy2(ROOT / "music" / "Model.js", qs / "music" / "Model.js")
+
+                py_argv_log = root / "py-argv.log"
+                curl_argv_log = root / "curl-argv.log"
+                real_curl = shutil.which("curl")
+                curl_wrap = root / "curl-wrap"
+                curl_wrap.write_text(
+                    f"#!/bin/sh\nprintf '%s\\n' \"$@\" >> {curl_argv_log}\nexec {real_curl} \"$@\"\n",
+                    encoding="utf-8",
+                )
+                curl_wrap.chmod(0o755)
+                helper_wrap = root / "media_artwork_wrap.py"
+                helper_wrap.write_text(
+                    "import runpy, sys\n"
+                    f"with open({str(py_argv_log)!r}, 'a', encoding='utf-8') as f:\n"
+                    "    f.write(' '.join(sys.argv) + '\\n')\n"
+                    f"sys.argv[0] = {str(HELPER)!r}\n"
+                    f"runpy.run_path({str(HELPER)!r}, run_name='__main__')\n",
+                    encoding="utf-8",
+                )
+
+                (qs / "Commons").mkdir(parents=True)
+                (qs / "Ui").mkdir(parents=True)
+                (qs / "Commons" / "qmldir").write_text("singleton Color 1.0 Color.qml\nsingleton Util 1.0 Util.qml\n", encoding="utf-8")
+                (qs / "Commons" / "Color.qml").write_text("pragma Singleton\nimport QtQuick\nQtObject { readonly property color urgent: '#ff4545' }\n", encoding="utf-8")
+                (qs / "Commons" / "Util.qml").write_text("pragma Singleton\nimport QtQuick\nQtObject { function fileUrl(p) { return 'file://' + p } }\n", encoding="utf-8")
+                (qs / "Ui" / "qmldir").write_text("SizedImage 1.0 SizedImage.qml\nPanelToolTip 1.0 PanelToolTip.qml\n", encoding="utf-8")
+                (qs / "Ui" / "SizedImage.qml").write_text(
+                    "import QtQuick\nImage { property string url: ''; property bool crop: false; source: url; asynchronous: false }\n",
+                    encoding="utf-8",
+                )
+                (qs / "Ui" / "PanelToolTip.qml").write_text("import QtQuick\nItem { property string text: '' }\n", encoding="utf-8")
+
+                secret_url = f"http://127.0.0.1:{port}/feishin.png?u=feishinuser&t=feishinSecretToken&s=salt999"
+                qml = f"""import QtQuick
+import Quickshell
+import "." as Corner
+
+ShellRoot {{
+  id: harness
+  QtObject {{
+    id: fakePlayer
+    property string dbusName: "org.mpris.MediaPlayer2.feishin"
+    property string uniqueId: "feishin-1"
+    property string identity: "Feishin"
+    property string desktopEntry: "feishin"
+    property bool isPlaying: true
+    property int playbackState: 1
+    property bool canControl: true
+    property bool canPlay: true
+    property bool canPause: true
+    property bool canTogglePlaying: true
+    property bool canGoNext: true
+    property bool canGoPrevious: true
+    property bool canSeek: false
+    property bool canRaise: false
+    property bool positionSupported: false
+    property bool lengthSupported: false
+    property real position: 0
+    property real length: 0
+    property string trackTitle: "Subsonic Track"
+    property string trackArtist: "Artist"
+    property string trackArtUrl: {json.dumps(secret_url)}
+  }}
+  Corner.MediaCard {{
+    id: card
+    width: 408
+    height: 120
+    active: true
+    visible: true
+    playersOverride: [fakePlayer]
+    artworkCacheDir: {json.dumps(str(cache_dir))}
+    artworkHelperPath: {json.dumps(str(helper_wrap))}
+    artworkCurlBinary: {json.dumps(str(curl_wrap))}
+    artworkAllowLoopbackHttp: true
+  }}
+  Timer {{
+    interval: 100
+    repeat: true
+    running: true
+    property int ticks: 0
+    onTriggered: {{
+      ticks += 1
+      if (card.resolvedArtUrl !== "" && card.artworkReady) {{
+        console.log("CRED_RESULT=" + JSON.stringify({{ ok: true, resolved: card.resolvedArtUrl }}))
+        Qt.quit()
+      }} else if (ticks > 120) {{
+        console.log("CRED_RESULT=" + JSON.stringify({{ ok: false, resolved: card.resolvedArtUrl }}))
+        Qt.quit()
+      }}
+    }}
+  }}
+}}
+"""
+                shell_qml = qs / "shell.qml"
+                shell_qml.write_text(qml, encoding="utf-8")
+                env = os.environ.copy()
+                env["XDG_RUNTIME_DIR"] = str(runtime)
+                env["HOME"] = str(home_dir)
+                env["XDG_CACHE_HOME"] = str(root / "xdg-cache")
+                env["QT_QPA_PLATFORM"] = "offscreen"
+                env["QT_QPA_PLATFORMTHEME"] = ""
+                env["NO_COLOR"] = "1"
+                res = subprocess.run(
+                    ["quickshell", "--no-duplicate", "-p", str(shell_qml)],
+                    capture_output=True,
+                    text=True,
+                    env=env,
+                    timeout=20,
+                    check=False,
+                )
+                result_line = None
+                for line in res.stdout.splitlines():
+                    idx = line.find("CRED_RESULT=")
+                    if idx != -1:
+                        result_line = line[idx + len("CRED_RESULT="):]
+                self.assertEqual(res.returncode, 0, f"STDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}")
+                self.assertIsNotNone(result_line, f"Missing CRED_RESULT\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}")
+                out = json.loads(result_line)
+                self.assertTrue(out["ok"], out)
+                self.assertIn("/feishin.png?u=feishinuser&t=feishinSecretToken&s=salt999", seen_paths)
+
+                py_argv = py_argv_log.read_text(encoding="utf-8")
+                curl_argv = curl_argv_log.read_text(encoding="utf-8")
+                self.assertIn("--url-stdin", py_argv)
+                self.assertNotIn("feishinSecretToken", py_argv)
+                self.assertNotIn("feishinuser", py_argv)
+                self.assertNotIn("/feishin.png", py_argv)
+                self.assertIn("--config", curl_argv)
+                self.assertNotIn("feishinSecretToken", curl_argv)
+                self.assertNotIn("feishinuser", curl_argv)
+                self.assertNotIn("/feishin.png", curl_argv)
         finally:
             server.shutdown()
             server.server_close()

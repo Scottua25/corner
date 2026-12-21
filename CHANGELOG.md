@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.1
+
+- Moved MPRIS artwork URLs out of both Python and `curl` process arguments (`media_artwork.py --url-stdin` and `curl --config -` over stdin) so authenticated artwork URLs are not exposed to local process inspection.
+- Moved raw MPD track and stream URIs out of helper process arguments for MPD artwork retrieval (`--uri-stdin`) and queue/playlist track actions (`--uris-stdin`) using bounded stdin delivery in `BoundedProcess.qml`.
+- Stripped embedded credentials, query strings, and fragments when deriving fallback display titles from untagged MPD stream or track URIs.
+
 ## 1.3.0
 
 ### Music & Native Local MPD Integration

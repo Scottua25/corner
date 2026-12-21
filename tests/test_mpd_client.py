@@ -2664,6 +2664,86 @@ class M6StoredPlaylistTests(unittest.TestCase):
             self.assertNotEqual(rc_emp, 0)
             self.assertEqual(data_emp["code"], "empty_selection")
 
+    def test_stdin_uris_and_stream_fallback_title_sanitization(self) -> None:
+        # Fallback titles must never expose credentials, query strings, or fragments
+        self.assertEqual(
+            mpd.fallback_title_from_uri(
+                "https://alice:topsecret@radio.example.com:8443/live/jazz.mp3?u=alice&t=deadbeef#frag"
+            ),
+            "jazz",
+        )
+        self.assertEqual(
+            mpd.fallback_title_from_uri(
+                "https://alice:topsecret@radio.example.com:8443/?token=secret#frag"
+            ),
+            "radio.example.com",
+        )
+        self.assertEqual(
+            mpd.fallback_title_from_uri("https://alice:topsecret@/?token=secret"),
+            "",
+        )
+        song = mpd.normalize_song({
+            "file": "https://alice:topsecret@radio.example.com:8443/stream?token=secret#frag",
+            "Id": "7",
+            "Pos": "0",
+        })
+        assert song is not None
+        self.assertEqual(song["title"], "stream")
+        self.assertNotIn("topsecret", song["title"])
+        self.assertNotIn("secret", song["title"])
+
+        # CLI --uris-stdin delivers track/stream URIs privately without CLI argv exposure
+        with MockMpdServer(kind="tcp") as srv:
+            srv.queue = [(10, "A.flac")]
+            srv.status_map.update({"state": "play", "song": "0", "songid": "10", "playlist": "5", "playlistlength": "1"})
+            secret_uri = "https://alice:topsecret@stream.example.invalid/live.mp3?token=secret123"
+
+            def _run_with_stdin(args_list, stdin_text):
+                p = subprocess.run(
+                    [sys.executable, "-B", CLIENT_SCRIPT] + args_list,
+                    input=stdin_text,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=False,
+                )
+                return p.returncode, json.loads(p.stdout.strip())
+
+            rc_app, data_app = _run_with_stdin(
+                ["call", "--endpoint", srv.endpoint_id, "--generation", "1", "--uris-stdin", "append"],
+                json.dumps({"uris": [secret_uri]}) + "\n",
+            )
+            self.assertEqual(rc_app, 0, data_app)
+            self.assertTrue(data_app["ok"], data_app)
+            self.assertEqual(srv.queue[-1][1], secret_uri)
+
+            rc_pl, data_pl = _run_with_stdin(
+                [
+                    "call", "--endpoint", srv.endpoint_id, "--generation", "1",
+                    "--playlist-name", "StreamMix", "--create-new", "--uris-stdin",
+                    "playlist_add",
+                ],
+                json.dumps({"uris": [secret_uri]}) + "\n",
+            )
+            self.assertEqual(rc_pl, 0, data_pl)
+            self.assertTrue(data_pl["ok"], data_pl)
+            self.assertEqual(srv.stored_playlists.get("StreamMix"), [secret_uri])
+
+            # Reject missing stdin or conflicting positional URI
+            rc_empty, data_empty = _run_with_stdin(
+                ["call", "--endpoint", srv.endpoint_id, "--generation", "1", "--uris-stdin", "append"],
+                "",
+            )
+            self.assertNotEqual(rc_empty, 0)
+            self.assertEqual(data_empty["code"], "invalid_argument")
+
+            rc_conf, data_conf = _run_with_stdin(
+                ["call", "--endpoint", srv.endpoint_id, "--generation", "1", "--uris-stdin", "append", "--", "A.flac"],
+                json.dumps({"uris": [secret_uri]}) + "\n",
+            )
+            self.assertNotEqual(rc_conf, 0)
+            self.assertEqual(data_conf["code"], "invalid_argument")
+
 
 if __name__ == "__main__":
     unittest.main()

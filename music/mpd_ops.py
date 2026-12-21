@@ -42,6 +42,50 @@ for _k, _v in vars(_core).items():
         globals().setdefault(_k, _v)
 
 
+MAX_STDIN_URI_JSON_BYTES = 16 * 1024
+MAX_STDIN_URIS_JSON_BYTES = 2 * 1024 * 1024
+
+
+def _read_stdin_json_object(max_bytes: int, label: str = "stdin payload") -> Dict[str, Any]:
+    """Read a single newline-terminated JSON object from stdin with a hard byte bound."""
+    limit = max(64, int(max_bytes))
+    try:
+        raw = sys.stdin.buffer.readline(limit + 1)
+    except OSError as exc:
+        raise MpdProtocolError("invalid_argument", f"Failed to read {label}: {exc}") from exc
+    if not raw:
+        raise MpdProtocolError("invalid_argument", f"Missing {label} on stdin")
+    if len(raw) > limit:
+        raise MpdProtocolError("invalid_argument", f"{label} exceeds maximum byte limit")
+    try:
+        text = raw.decode("utf-8", errors="strict")
+    except UnicodeDecodeError as exc:
+        raise MpdProtocolError("invalid_argument", f"Invalid UTF-8 in {label}") from exc
+    try:
+        parsed = json.loads(text)
+    except (ValueError, TypeError) as exc:
+        raise MpdProtocolError("invalid_argument", f"Invalid JSON in {label}") from exc
+    if not isinstance(parsed, dict):
+        raise MpdProtocolError("invalid_argument", f"{label} must be a JSON object")
+    return parsed
+
+
+def _read_stdin_uris() -> List[str]:
+    obj = _read_stdin_json_object(MAX_STDIN_URIS_JSON_BYTES, "URI batch")
+    raw_uris = obj.get("uris")
+    if not isinstance(raw_uris, list) or not all(isinstance(u, str) for u in raw_uris):
+        raise MpdProtocolError("invalid_argument", "stdin URI batch must contain a string 'uris' list")
+    return validate_uri_batch(raw_uris)
+
+
+def _read_stdin_single_uri() -> str:
+    obj = _read_stdin_json_object(MAX_STDIN_URI_JSON_BYTES, "artwork URI")
+    raw_uri = obj.get("uri")
+    if not isinstance(raw_uri, str):
+        raise MpdProtocolError("invalid_argument", "stdin artwork payload must contain a string 'uri'")
+    return validate_mpd_identifier(raw_uri, "Track URI", allow_empty=False)
+
+
 def _write_call_json(payload: Dict[str, Any], max_bytes: int) -> bool:
     orig_outcome = payload.get("outcome", "failed")
     # Never downgrade a completed, partially completed, or unknown mutation
@@ -4547,10 +4591,19 @@ def cmd_call(args: argparse.Namespace) -> int:
     max_reply_bytes = max(128, min(HARD_MAX_RESPONSE_BYTES, int(args.max_bytes)))
     secret_hint = _env_secret_hint()
 
+    stdin_uris: Optional[List[str]] = None
+    uris_from_stdin = bool(getattr(args, "uris_stdin", False))
+
     try:
         # Validate arguments fail-closed before opening a socket.
+        if uris_from_stdin and action not in ("play_now", "play_next", "append", "playlist_add"):
+            raise MpdProtocolError("invalid_argument", "--uris-stdin is only supported for track URI actions")
         if action in ("play_now", "play_next", "append"):
-            if args.container_kind == "playlist":
+            if uris_from_stdin:
+                if args.container_kind or args.mpd_cmd:
+                    raise MpdProtocolError("invalid_argument", "--uris-stdin cannot be combined with container or positional URIs")
+                stdin_uris = _read_stdin_uris()
+            elif args.container_kind == "playlist":
                 validate_existing_playlist_name(args.playlist_name if args.playlist_name is not None else "")
             elif args.container_kind:
                 build_container_filter(
@@ -4592,9 +4645,13 @@ def cmd_call(args: argparse.Namespace) -> int:
                 validate_playlist_name(raw_pl)
             else:
                 validate_existing_playlist_name(raw_pl)
-            if args.container_kind == "playlist":
+            if uris_from_stdin:
+                if args.container_kind or args.mpd_cmd:
+                    raise MpdProtocolError("invalid_argument", "--uris-stdin cannot be combined with container or positional URIs")
+                stdin_uris = _read_stdin_uris()
+            elif args.container_kind == "playlist":
                 raise MpdProtocolError("invalid_argument", "Cannot add a stored playlist container into a playlist directly")
-            if args.container_kind:
+            elif args.container_kind:
                 build_container_filter(
                     container_kind=args.container_kind,
                     artist=args.artist,
@@ -4800,20 +4857,24 @@ def cmd_call(args: argparse.Namespace) -> int:
             result["connectionGeneration"] = gen
         elif action == "playlist_add":
             target_uris = (
-                resolve_container_uris(
-                    conn,
-                    container_kind=args.container_kind,
-                    artist=args.artist,
-                    artist_mode=args.artist_mode,
-                    album=args.album,
-                    album_artist=args.album_artist,
-                    genre=args.genre,
-                    folder=args.folder or "",
-                    timeout=args.timeout,
-                    max_bytes=max_reply_bytes,
+                stdin_uris
+                if stdin_uris is not None
+                else (
+                    resolve_container_uris(
+                        conn,
+                        container_kind=args.container_kind,
+                        artist=args.artist,
+                        artist_mode=args.artist_mode,
+                        album=args.album,
+                        album_artist=args.album_artist,
+                        genre=args.genre,
+                        folder=args.folder or "",
+                        timeout=args.timeout,
+                        max_bytes=max_reply_bytes,
+                    )
+                    if args.container_kind
+                    else args.mpd_cmd
                 )
-                if args.container_kind
-                else args.mpd_cmd
             )
             result = op_playlist_add(
                 conn,
@@ -4853,7 +4914,9 @@ def cmd_call(args: argparse.Namespace) -> int:
             result["endpoint"] = ep_dict
             result["connectionGeneration"] = gen
         elif action == "play_now":
-            if args.container_kind == "playlist":
+            if stdin_uris is not None:
+                target_uris = stdin_uris
+            elif args.container_kind == "playlist":
                 target_uris = resolve_playlist_uris(
                     conn,
                     raw_name=args.playlist_name or "",
@@ -4887,7 +4950,9 @@ def cmd_call(args: argparse.Namespace) -> int:
             result["endpoint"] = ep_dict
             result["connectionGeneration"] = gen
         elif action == "play_next":
-            if args.container_kind == "playlist":
+            if stdin_uris is not None:
+                target_uris = stdin_uris
+            elif args.container_kind == "playlist":
                 target_uris = resolve_playlist_uris(
                     conn,
                     raw_name=args.playlist_name or "",
@@ -4922,7 +4987,9 @@ def cmd_call(args: argparse.Namespace) -> int:
             result["endpoint"] = ep_dict
             result["connectionGeneration"] = gen
         elif action == "append":
-            if args.container_kind == "playlist":
+            if stdin_uris is not None:
+                target_uris = stdin_uris
+            elif args.container_kind == "playlist":
                 target_uris = resolve_playlist_uris(
                     conn,
                     raw_name=args.playlist_name or "",
@@ -5290,12 +5357,16 @@ def cmd_art(args: argparse.Namespace) -> int:
             raise MpdProtocolError("invalid_argument", "Artwork timeout must be a positive finite number")
         timeout = min(30.0, timeout)
 
-        has_uri = args.uri is not None and args.uri != ""
+        has_uri_arg = args.uri is not None and args.uri != ""
+        has_uri_stdin = bool(getattr(args, "uri_stdin", False))
         has_album = args.album is not None and args.album != ""
-        if has_uri == has_album:
-            raise MpdProtocolError("invalid_argument", "Exactly one of --uri or --album must be provided")
-        if has_uri:
+        target_modes = int(has_uri_arg) + int(has_uri_stdin) + int(has_album)
+        if target_modes != 1:
+            raise MpdProtocolError("invalid_argument", "Exactly one of --uri, --uri-stdin, or --album must be provided")
+        if has_uri_arg:
             resolved_uri = validate_mpd_identifier(args.uri, "Track URI", allow_empty=False)
+        elif has_uri_stdin:
+            resolved_uri = _read_stdin_single_uri()
         else:
             validate_mpd_identifier(args.album, "Album", allow_empty=False)
             if args.album_artist is not None:

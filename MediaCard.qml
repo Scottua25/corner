@@ -373,7 +373,7 @@ Rectangle {
     if (card.artworkAllowLoopbackHttp) {
       cmd.push("--allow-loopback-http")
     }
-    cmd.push("--", targetUrl)
+    cmd.push("--url-stdin")
     artProc.startSpec({ url: targetUrl, key: targetKey, cmd: cmd })
   }
   onArtworkKeyChanged: {
@@ -487,6 +487,7 @@ Rectangle {
   Process {
     id: artProc
     running: false
+    stdinEnabled: true
     property int runId: 0
     property int activeRunId: 0
     property bool hasStarted: false
@@ -499,6 +500,7 @@ Rectangle {
     property int collectedBytes: 0
     property string activeUrl: ""
     property string activeKey: ""
+    property string pendingStdinPayload: ""
     property var pendingSpec: null
     readonly property bool busy: running || pendingSpec !== null
 
@@ -514,6 +516,7 @@ Rectangle {
       collectedBytes = 0
       activeUrl = spec.url
       activeKey = spec.key
+      pendingStdinPayload = String(spec.url || "") + "\n"
       pendingSpec = null
       artKillTimer.stop()
       command = spec.cmd
@@ -528,6 +531,7 @@ Rectangle {
         activeRunId = 0
         collectedText = ""
         collectedBytes = 0
+        pendingStdinPayload = ""
         pendingSpec = { token: token, spec: spec }
         signal(15)
         artKillTimer.restart()
@@ -538,6 +542,7 @@ Rectangle {
 
     function cancel() {
       pendingSpec = null
+      pendingStdinPayload = ""
       runId += 1
       activeRunId = 0
       hasStarted = false
@@ -601,7 +606,14 @@ Rectangle {
       maybeDrainPending()
     }
 
-    onStarted: if (!settled && activeRunId !== 0) hasStarted = true
+    onStarted: {
+      let payload = pendingStdinPayload
+      pendingStdinPayload = ""
+      if (!settled && activeRunId !== 0) {
+        hasStarted = true
+        if (payload !== "") write(payload)
+      }
+    }
     onExited: function(exitCode, exitStatus) {
       var expectedId = activeRunId
       if (!settled && expectedId !== 0 && hasStarted) {
@@ -613,6 +625,7 @@ Rectangle {
     }
     onRunningChanged: {
       if (!running) {
+        pendingStdinPayload = ""
         artKillTimer.stop()
         if (!settled && activeRunId !== 0 && !hasStarted) {
           let failedId = activeRunId

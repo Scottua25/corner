@@ -1270,12 +1270,13 @@ QtObject {
           artworkDecoder,
           artworkTransferTimeoutSec
         )
-        if (!artArgs) continue
+        let artStdin = Model.buildMpdArtworkStdin(item)
+        if (!artArgs || artStdin === null) continue
         if (item.noCache) artArgs.push("--no-cache")
 
         _setArtSlotMeta(idx, item)
         proc.timeoutMs = artworkTimeoutMs
-        let started = proc.startCommand(["python3", "-B", clientPath].concat(artArgs), false)
+        let started = proc.startCommand(["python3", "-B", clientPath].concat(artArgs), false, artStdin)
         if (!started) {
           _setArtSlotMeta(idx, null)
           continue
@@ -1659,6 +1660,7 @@ QtObject {
       callAction: String(callAction || "command"),
       extraCallArgs: Array.isArray(extraCallArgs) ? extraCallArgs.slice() : [],
       tailArgs: Array.isArray(tailArgs) ? tailArgs.slice() : [],
+      stdinPayload: extraMeta && typeof extraMeta.stdinPayload === "string" ? extraMeta.stdinPayload : "",
       endpointId: endpointId,
       generation: connectionGeneration,
       timeoutMs: extraMeta && extraMeta.timeoutMs > 0 ? extraMeta.timeoutMs : actionTimeoutMs,
@@ -1719,7 +1721,7 @@ QtObject {
         cmd = cmd.concat(next.tailArgs)
       }
       actionProc.timeoutMs = effTimeoutMs
-      if (!actionProc.startCommand(cmd, false)) {
+      if (!actionProc.startCommand(cmd, false, next.stdinPayload || "")) {
         activeActionMeta = null
         actionAwaitingCompletion = false
         actionQueue = [next].concat(actionQueue)
@@ -2375,12 +2377,17 @@ QtObject {
       actionCompleted(false, "failed", "play_now", check.error)
       return false
     }
+    let extra = _preflightInsertionArgs(expectedOverride)
+    extra.push("--uris-stdin")
     return _enqueueRpc(
       "play_now",
       "play_now",
-      _preflightInsertionArgs(expectedOverride),
-      check.uris,
-      { timeoutMs: check.uris.length > 1 ? batchActionTimeoutMs : actionTimeoutMs }
+      extra,
+      [],
+      {
+        timeoutMs: check.uris.length > 1 ? batchActionTimeoutMs : actionTimeoutMs,
+        stdinPayload: JSON.stringify({ uris: check.uris }) + "\n"
+      }
     )
   }
 
@@ -2396,12 +2403,16 @@ QtObject {
     }
     let extra = _preflightInsertionArgs(expectedOverride)
     extra.push("--max-prio-scan-pages", String(Math.max(1, Math.min(20, maxPrioScanPages))))
+    extra.push("--uris-stdin")
     return _enqueueRpc(
       "play_next",
       "play_next",
       extra,
-      check.uris,
-      { timeoutMs: check.uris.length > 1 ? batchActionTimeoutMs : actionTimeoutMs }
+      [],
+      {
+        timeoutMs: check.uris.length > 1 ? batchActionTimeoutMs : actionTimeoutMs,
+        stdinPayload: JSON.stringify({ uris: check.uris }) + "\n"
+      }
     )
   }
 
@@ -2418,9 +2429,12 @@ QtObject {
     return _enqueueRpc(
       "append",
       "append",
+      ["--uris-stdin"],
       [],
-      check.uris,
-      { timeoutMs: check.uris.length > 1 ? batchActionTimeoutMs : actionTimeoutMs }
+      {
+        timeoutMs: check.uris.length > 1 ? batchActionTimeoutMs : actionTimeoutMs,
+        stdinPayload: JSON.stringify({ uris: check.uris }) + "\n"
+      }
     )
   }
 
@@ -2607,12 +2621,17 @@ QtObject {
     }
     let extra = ["--playlist-name", targetName]
     if (createNew === true) extra.push("--create-new")
+    extra.push("--uris-stdin")
     return _enqueueRpc(
       "playlist_add",
       "playlist_add",
       extra,
-      check.uris,
-      { playlistName: targetName, timeoutMs: check.uris.length > 1 ? batchActionTimeoutMs : actionTimeoutMs }
+      [],
+      {
+        playlistName: targetName,
+        timeoutMs: check.uris.length > 1 ? batchActionTimeoutMs : actionTimeoutMs,
+        stdinPayload: JSON.stringify({ uris: check.uris }) + "\n"
+      }
     )
   }
 

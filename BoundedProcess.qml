@@ -31,6 +31,7 @@ Process {
   property int lastExitStatus: -1
   property string collectedText: ""
   property int collectedBytes: 0
+  property string activeStdinPayload: ""
   property var pendingCommand: null
   readonly property bool busy: running || !settled || pendingCommand !== null
 
@@ -90,6 +91,63 @@ Process {
     "if [ \"$crc\" -ne 0 ]; then exit \"$crc\"; fi\n" +
     "exit \"$hrc\""
 
+  readonly property string _boundWrapperWithStdin:
+    "cancelled=0\n" +
+    "in_wait=0\n" +
+    "cpid=\"\"\n" +
+    "hpid=\"\"\n" +
+    "terminate_all() {\n" +
+    "  trap '' TERM INT\n" +
+    "  exec 4<&- 2>/dev/null || true\n" +
+    "  if [ -n \"$hpid\" ]; then kill -TERM \"$hpid\" 2>/dev/null; fi\n" +
+    "  if [ -n \"$cpid\" ]; then\n" +
+    "    kill -TERM -- \"-$cpid\" \"$cpid\" 2>/dev/null\n" +
+    "    for _ in 1 2 3 4 5; do\n" +
+    "      kill -0 -- \"-$cpid\" 2>/dev/null || kill -0 \"$cpid\" 2>/dev/null || break\n" +
+    "      sleep 0.1\n" +
+    "    done\n" +
+    "    kill -KILL -- \"-$cpid\" \"$cpid\" 2>/dev/null\n" +
+    "  fi\n" +
+    "  if [ -n \"$hpid\" ]; then kill -KILL \"$hpid\" 2>/dev/null; fi\n" +
+    "  wait 2>/dev/null\n" +
+    "  exit 143\n" +
+    "}\n" +
+    "on_signal() {\n" +
+    "  cancelled=1\n" +
+    "  if [ \"$in_wait\" -eq 1 ]; then terminate_all; fi\n" +
+    "}\n" +
+    "trap on_signal TERM INT\n" +
+    "limit=\"$1\"; shift\n" +
+    "[ \"$cancelled\" -eq 0 ] || exit 143\n" +
+    "exec 4<&0\n" +
+    "exec 3< <(exec setsid \"$@\" <&4 4<&- 2>/dev/null)\n" +
+    "cpid=$!\n" +
+    "exec 4<&-\n" +
+    "[ \"$cancelled\" -eq 0 ] || terminate_all\n" +
+    "head -c \"$limit\" <&3 &\n" +
+    "hpid=$!\n" +
+    "[ \"$cancelled\" -eq 0 ] || terminate_all\n" +
+    "in_wait=1\n" +
+    "[ \"$cancelled\" -eq 0 ] || terminate_all\n" +
+    "wait \"$hpid\"\n" +
+    "hrc=$?\n" +
+    "in_wait=0\n" +
+    "[ \"$cancelled\" -eq 0 ] || terminate_all\n" +
+    "exec 3<&-\n" +
+    "in_wait=1\n" +
+    "[ \"$cancelled\" -eq 0 ] || terminate_all\n" +
+    "wait \"$cpid\"\n" +
+    "crc=$?\n" +
+    "in_wait=0\n" +
+    "[ \"$cancelled\" -eq 0 ] || terminate_all\n" +
+    "if kill -0 -- \"-$cpid\" 2>/dev/null; then\n" +
+    "  kill -TERM -- \"-$cpid\" 2>/dev/null\n" +
+    "  sleep 0.1\n" +
+    "  kill -KILL -- \"-$cpid\" 2>/dev/null\n" +
+    "fi\n" +
+    "if [ \"$crc\" -ne 0 ]; then exit \"$crc\"; fi\n" +
+    "exit \"$hrc\""
+
   function isNormalExit(code, status) {
     return code === 0 && (status === undefined || status === null || status === 0)
   }
@@ -109,9 +167,10 @@ Process {
     return bytes
   }
 
-  function buildWrappedCommand(argv) {
+  function buildWrappedCommand(argv, forwardStdin) {
     if (!wrapStdoutBound || maxBytes <= 0) return argv
-    return ["bash", "-c", _boundWrapper, "corner-bound", String(maxBytes + 1)].concat(argv)
+    var wrapper = forwardStdin === true ? _boundWrapperWithStdin : _boundWrapper
+    return ["bash", "-c", wrapper, "corner-bound", String(maxBytes + 1)].concat(argv)
   }
 
   function _terminateActive() {
@@ -126,7 +185,8 @@ Process {
     }
   }
 
-  function _launchCommand(argv, token) {
+  function _launchCommand(argv, token, stdinPayload) {
+    var payload = typeof stdinPayload === "string" ? stdinPayload : ""
     activeRunId = token
     termSent = false
     killSent = false
@@ -138,17 +198,21 @@ Process {
     lastExitStatus = -1
     collectedText = ""
     collectedBytes = 0
+    activeStdinPayload = payload
     pendingCommand = null
     killTimer.stop()
     if (timeoutMs > 0) deadlineTimer.restart()
     else deadlineTimer.stop()
-    command = buildWrappedCommand(argv)
+    stdinEnabled = payload !== ""
+    command = buildWrappedCommand(argv, payload !== "")
     running = true
   }
 
   // Starts argv if idle; ignores if already running unless replaceIfRunning is true.
-  function startCommand(argv, replaceIfRunning) {
+  // Optional stdinPayload is delivered over stdin once started and cleared immediately.
+  function startCommand(argv, replaceIfRunning, stdinPayload) {
     if (!Array.isArray(argv) || argv.length === 0) return false
+    var payload = typeof stdinPayload === "string" ? stdinPayload : ""
     if (running || !settled) {
       if (!replaceIfRunning) return false
       runId += 1
@@ -157,18 +221,20 @@ Process {
       activeRunId = 0
       collectedText = ""
       collectedBytes = 0
+      activeStdinPayload = ""
       deadlineTimer.stop()
-      pendingCommand = { token: nextToken, argv: argv.slice() }
+      pendingCommand = { token: nextToken, argv: argv.slice(), stdinPayload: payload }
       _terminateActive()
       return true
     }
     runId += 1
-    _launchCommand(argv.slice(), runId)
+    _launchCommand(argv.slice(), runId, payload)
     return true
   }
 
   function cancel() {
     pendingCommand = null
+    activeStdinPayload = ""
     runId += 1
     activeRunId = 0
     hasStarted = false
@@ -191,7 +257,7 @@ Process {
     if (next.token !== runId) return
     Qt.callLater(function() {
       if (!proc || proc.running || proc.runId !== next.token) return
-      proc._launchCommand(next.argv, next.token)
+      proc._launchCommand(next.argv, next.token, next.stdinPayload || "")
     })
   }
 
@@ -201,6 +267,7 @@ Process {
     activeRunId = 0
     collectedText = ""
     collectedBytes = 0
+    activeStdinPayload = ""
     deadlineTimer.stop()
     var payload = (ok || emitOutputOnFailure) ? output : ""
     Qt.callLater(function() {
@@ -240,6 +307,7 @@ Process {
       proc.activeRunId = 0
       proc.collectedText = ""
       proc.collectedBytes = 0
+      proc.activeStdinPayload = ""
       proc._terminateActive()
       Qt.callLater(function() {
         if (proc && proc.runId === emitToken) proc.completed(false, "", 124, true)
@@ -259,7 +327,12 @@ Process {
   }
 
   onStarted: {
-    if (!settled && activeRunId !== 0) hasStarted = true
+    let payload = activeStdinPayload
+    activeStdinPayload = ""
+    if (!settled && activeRunId !== 0) {
+      hasStarted = true
+      if (payload !== "") write(payload)
+    }
   }
 
   onExited: function(exitCode, exitStatus) {
@@ -273,6 +346,7 @@ Process {
 
   onRunningChanged: {
     if (!running) {
+      activeStdinPayload = ""
       deadlineTimer.stop()
       killTimer.stop()
       termSent = false

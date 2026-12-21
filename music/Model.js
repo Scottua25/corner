@@ -90,8 +90,47 @@ function finiteInt(value, fallback) {
 function fallbackTitleFromUri(uri) {
   var s = String(uri || '').trim()
   if (!s) return ''
+  // Strip fragment and query string first so stream credentials/tokens never display.
+  var hashIdx = s.indexOf('#')
+  if (hashIdx >= 0) s = s.substring(0, hashIdx)
+  var queryIdx = s.indexOf('?')
+  if (queryIdx >= 0) s = s.substring(0, queryIdx)
+  s = s.trim()
+  if (!s) return ''
+  var schemeMatch = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//.exec(s)
+  if (schemeMatch) {
+    var rest = s.substring(schemeMatch[0].length)
+    var slashIdx = rest.indexOf('/')
+    var authority = slashIdx >= 0 ? rest.substring(0, slashIdx) : rest
+    var pathPart = slashIdx >= 0 ? rest.substring(slashIdx).replace(/\/+$/, '') : ''
+    var atIdx = authority.lastIndexOf('@')
+    var hostPart = atIdx >= 0 ? authority.substring(atIdx + 1) : authority
+    if (hostPart.charAt(0) === '[') {
+      var rbIdx = hostPart.indexOf(']')
+      if (rbIdx >= 0) hostPart = hostPart.substring(0, rbIdx + 1)
+    } else {
+      var colonIdx = hostPart.indexOf(':')
+      if (colonIdx >= 0) hostPart = hostPart.substring(0, colonIdx)
+    }
+    if (pathPart) {
+      var pSlash = pathPart.lastIndexOf('/')
+      var pBase = pSlash >= 0 ? pathPart.substring(pSlash + 1) : pathPart
+      var pDot = pBase.lastIndexOf('.')
+      if (pDot > 0) pBase = pBase.substring(0, pDot)
+      return sanitizeString(pBase, 256)
+    }
+    return sanitizeString(hostPart, 256)
+  }
+  s = s.replace(/\/+$/, '')
+  if (!s) return ''
   var slash = s.lastIndexOf('/')
-  var base = slash >= 0 ? s.substring(slash + 1) : s
+  var base
+  if (slash >= 0) {
+    base = s.substring(slash + 1)
+  } else {
+    var bareAt = s.lastIndexOf('@')
+    base = bareAt >= 0 ? s.substring(bareAt + 1) : s
+  }
   var dot = base.lastIndexOf('.')
   if (dot > 0) base = base.substring(0, dot)
   return sanitizeString(base, 256)
@@ -275,7 +314,9 @@ function normalizeLibraryItem(raw) {
   if (!opValue) return null
 
   var displayName = sanitizeString(
-    rawName || raw.title || exactAlbum || exactArtist || exactGenre || fallbackTitleFromUri(uri) || opValue,
+    kind === 'track'
+      ? (rawName || raw.title || fallbackTitleFromUri(uri) || 'Unknown track')
+      : (rawName || raw.title || exactAlbum || exactArtist || exactGenre || fallbackTitleFromUri(uri) || opValue),
     256
   )
   var artistMode = normalizeArtistMode(raw.artistMode)
@@ -1908,7 +1949,7 @@ function buildMpdArtworkArgs(spec, endpointId, generation, cacheDir, decoder, tr
   if (spec.kind === 'current' || spec.kind === 'track') {
     var uri = validateMpdIdentifier(String(spec.uri || ''))
     if (!uri) return null
-    args.push('--uri', uri)
+    args.push('--uri-stdin')
     return args
   }
   if (spec.kind === 'album') {
@@ -1928,6 +1969,17 @@ function buildMpdArtworkArgs(spec, endpointId, generation, cacheDir, decoder, tr
     }
     return args
   }
+  return null
+}
+
+function buildMpdArtworkStdin(spec) {
+  if (!spec || typeof spec !== 'object') return null
+  if (spec.kind === 'current' || spec.kind === 'track') {
+    var uri = validateMpdIdentifier(String(spec.uri || ''))
+    if (!uri) return null
+    return JSON.stringify({ uri: uri }) + '\n'
+  }
+  if (spec.kind === 'album') return ''
   return null
 }
 
@@ -2097,6 +2149,7 @@ if (typeof module !== 'undefined') {
     parseMpdArtworkMetadata: parseMpdArtworkMetadata,
     hasValidArtworkBinding: hasValidArtworkBinding,
     buildMpdArtworkArgs: buildMpdArtworkArgs,
+    buildMpdArtworkStdin: buildMpdArtworkStdin,
     computeVisibleGridRange: computeVisibleGridRange,
     selectVisibleListDelegates: selectVisibleListDelegates
   }

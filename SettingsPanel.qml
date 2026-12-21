@@ -8,7 +8,7 @@ import "music/Model.js" as MusicModel
 Item {
   id: root
   property var preferences: ({})
-  property string version: "1.3.0"
+  property string version: "1.3.1"
   property date previewTime: new Date()
   property string errorText: ""
   property bool settingsValid: true
